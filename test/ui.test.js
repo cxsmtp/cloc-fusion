@@ -69,7 +69,7 @@ test('the web app starts from the default settings, and saves without exposing t
     assert.equal(s.config.totals.extraPercent, 20);
     assert.equal(s.config.totals.bundleCredits, 10000);
     assert.equal(s.config.windowDays, 365);
-    assert.deepEqual(s.config.connections.map((c) => [c.name, c.provider, c.auth.method]), [['github', 'github', 'gh-cli']]);
+    assert.deepEqual(s.config.connections.map((c) => [c.name, c.provider, c.auth.method]), [['github.com', 'github', 'gh-cli']]);
 
     const config = structuredClone(s.config);
     config.connections.push({ name: 'gl', provider: 'gitlab', orgs: ['acme'], auth: { method: 'pat', token: { value: 'glpat-secret' } } });
@@ -204,11 +204,11 @@ test('the old default connection name is renamed when settings load, and its sav
   const { normalizeConfig, resolveCredentials } = await import('../src/config.js');
   const { saveToken } = await import('../src/credentials.js');
   const cfg = normalizeConfig({ connections: [{ name: 'cxsmtp-git', provider: 'github', auth: { method: 'pat', token: { saved: true } }, orgs: 'all' }] });
-  assert.equal(cfg.connections[0].name, 'github');
+  assert.equal(cfg.connections[0].name, 'github.com');
   assert.equal(cfg.connections[0].formerName, 'cxsmtp-git');
-  // Someone who already has a connection named github keeps both, unchanged.
-  const both = normalizeConfig({ connections: [{ name: 'github', provider: 'github' }, { name: 'cxsmtp-git', provider: 'github' }] });
-  assert.deepEqual(both.connections.map((c) => c.name), ['github', 'cxsmtp-git']);
+  // Someone who already has a connection named github.com keeps both, unchanged.
+  const both = normalizeConfig({ connections: [{ name: 'github.com', provider: 'github' }, { name: 'cxsmtp-git', provider: 'github' }] });
+  assert.deepEqual(both.connections.map((c) => c.name), ['github.com', 'cxsmtp-git']);
   // A token saved under the old name is found under the new one.
   const home = await mkdtemp(join(tmpdir(), 'cf-legacy-'));
   const before = process.env.CLOC_FUSION_HOME;
@@ -220,4 +220,35 @@ test('the old default connection name is renamed when settings load, and its sav
   });
   await saveToken('cxsmtp-git', 'old-token');
   assert.equal((await resolveCredentials(cfg.connections[0])).token, 'old-token');
+});
+
+test('connections are named after what they connect to; an automatic name follows the site', async () => {
+  const { siteName, connectionName, isAutoName } = await import('../src/connname.js');
+  assert.equal(siteName({ provider: 'github' }, 'https://api.github.com'), 'github.com');
+  assert.equal(siteName({ provider: 'gitlab' }, 'https://gitlab.com/api/v4'), 'gitlab.com');
+  assert.equal(siteName({ provider: 'azure' }, 'https://dev.azure.com'), 'dev.azure.com');
+  assert.equal(siteName({ provider: 'bitbucket' }, 'https://api.bitbucket.org/2.0'), 'bitbucket.org');
+  assert.equal(siteName({ provider: 'github', apiUrl: 'https://ghe.acme.test/api/v3' }, 'https://api.github.com'), 'ghe.acme.test');
+  assert.equal(siteName({ provider: 'generic', repos: ['https://git.acme.test/team/app.git'] }), 'git.acme.test');
+  assert.equal(siteName({ provider: 'bitbucket-server' }), 'bitbucket-server');
+  assert.equal(connectionName({ provider: 'github' }, 'https://api.github.com', ['github.com', 'github.com-2']), 'github.com-3');
+  assert.ok(isAutoName('connection-2', { provider: 'github' }));
+  assert.ok(isAutoName('github.com-2', { provider: 'github' }, 'https://api.github.com'));
+  assert.ok(!isAutoName('Acme GitHub', { provider: 'github' }, 'https://api.github.com'));
+  assert.ok(!isAutoName('github.com-two', { provider: 'github' }, 'https://api.github.com'));
+});
+
+test('new default Fusion models reach saved settings once, and stay deleted when deleted', async () => {
+  const { offerNewModels } = await import('../src/legacy.js');
+  assert.ok(UI_DEFAULTS.fusion.models.some((m) => m.name === 'GPT-6 Astra' && m.creditsPer10k === 18));
+  const saved = { fusion: { models: [{ id: 'model-1', name: 'haiku', creditsPer10k: 1.5 }] } };
+  offerNewModels(saved);
+  assert.deepEqual(saved.fusion.models.map((m) => [m.name, m.creditsPer10k]), [['haiku', 1.5], ['GPT-6 Astra', 18]]);
+  saved.fusion.models.pop(); // the customer removes it
+  offerNewModels(saved);
+  assert.equal(saved.fusion.models.length, 1, 'not added again');
+  // A model already there under the same name is not duplicated.
+  const own = { fusion: { models: [{ id: 'x', name: 'gpt-6 astra', creditsPer10k: 20 }] } };
+  offerNewModels(own);
+  assert.equal(own.fusion.models.length, 1);
 });

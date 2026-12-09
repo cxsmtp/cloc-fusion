@@ -23,7 +23,7 @@ cloc-fusion connects to GitHub, GitLab, Azure DevOps and Bitbucket, across as ma
 
 1. **Download** the file for your system from [Releases](../../releases), or from the *Standalone executables* workflow run's artifacts:
    `cloc-fusion-windows-x64.exe` · `cloc-fusion-macos-arm64` · `cloc-fusion-macos-x64` · `cloc-fusion-linux-x64` · `cloc-fusion-linux-arm64`
-2. **Run it.** Double-click the file, or run `cloc-fusion` with no arguments. The web app opens in your browser at `http://127.0.0.1:4747`, already set up with sensible defaults (two Fusion models, 20% headroom, bundles of 10,000 credits, the last 365 days of commits).
+2. **Run it.** Double-click the file, or run `cloc-fusion` with no arguments. The web app opens in your browser at `http://127.0.0.1:4747`, already set up with sensible defaults (three Fusion models: haiku, opus 4.7 and GPT-6 Astra, 20% headroom, bundles of 10,000 credits, the last 365 days of commits).
 3. **Sign in** to each connection with the *Sign in* button: GitHub through your browser, Microsoft Entra ID for Azure DevOps, or a token page opened with the right permissions ticked.
 4. **Calculate Fusion credits.** Progress and the credit estimate update live; open the full report when it is done.
 

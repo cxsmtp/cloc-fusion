@@ -4,10 +4,16 @@ All notable changes to cloc-fusion. The format follows [Keep a Changelog](https:
 
 ## [Unreleased]
 
-## [1.4.3] - 2026-11-25
+## [1.4.3] - 2026-12-09
+
+### Added
+- **GPT-6 Astra**, a third default Fusion model at 18 credits per 10K LOC. Settings saved before it existed (the standalone page's browser storage, the web app's configuration file) get it once, when they load; a model you delete stays deleted.
+
+### Changed
+- **Connections are named after what they connect to:** `github.com`, `gitlab.com`, `dev.azure.com`, `bitbucket.org`, or a self-hosted server's host (`-2`, `-3` keep names unique), in the web app, the standalone page and the setup wizard, instead of `connection-1`. The name follows the connection's platform and address until you type your own.
 
 ### Fixed
-- **No personal name left from older settings.** A connection still called `cxsmtp-git` (the default before 1.4.2), in the standalone page's browser storage or a configuration file, is renamed `github` when the settings load, unless a `github` connection already exists. A token saved under the old name is still used, so nobody has to sign in again.
+- **No personal name left from older settings.** A connection still called `cxsmtp-git` (the default before 1.4.2), in the standalone page's browser storage or a configuration file, is renamed `github.com` when the settings load, unless a connection already has that name. A token saved under the old name is still used, so nobody has to sign in again.
 
 ## [1.4.2] - 2026-11-12
 

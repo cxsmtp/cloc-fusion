@@ -20,6 +20,7 @@ import { saveToken } from '../credentials.js';
 import { hasTool, tokenPageUrl, deviceFlowOf, deviceFlow, cliBrowserLogin } from '../auth.js';
 import { suggestedScans, FREQUENCIES, CRITICALITIES } from '../fusion.js';
 import { UI_DEFAULTS } from './defaults.js';
+import { offerNewModels } from '../legacy.js';
 import { uiPage } from './page.js';
 
 const MAX_BODY = 1024 * 1024;
@@ -77,7 +78,8 @@ export async function startUi({ configFile, outDir, port = 4747, open = true, lo
   let config;
   let configExists = existsSync(configFile);
   try {
-    config = configExists ? await loadConfig(configFile) : normalizeConfig(structuredClone(UI_DEFAULTS));
+    // Saved settings get default models added since they were saved, once (src/legacy.js).
+    config = configExists ? offerNewModels(await loadConfig(configFile)) : normalizeConfig(structuredClone(UI_DEFAULTS));
   } catch (err) {
     log(`Could not read ${configFile} (${err.message}); starting from the default settings.`);
     config = normalizeConfig(structuredClone(UI_DEFAULTS));

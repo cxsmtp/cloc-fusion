@@ -297,6 +297,28 @@ function clientApp(boot) {
         ),
     });
   const providerOf = (id) => S.providers.find((p) => p.id === id) || S.providers[0];
+  // A connection is named after what it connects to (github.com, gitlab.com, a server's host);
+  // an automatic name follows the platform and address until someone types their own (src/connname.js).
+  const siteName = (conn) => {
+    const first = Array.isArray(conn.repos) ? conn.repos[0] : null;
+    try {
+      const host = new URL(conn.apiUrl || providerOf(conn.provider).defaultApiUrl || (typeof first === 'string' ? first : first?.url) || '').host.replace(/^api\./, '');
+      if (host) return host;
+    } catch {}
+    return conn.provider || 'git';
+  };
+  const connectionName = (conn, taken) => {
+    const base = siteName(conn);
+    let name = base;
+    for (let k = 2; taken.includes(name); k++) name = `${base}-${k}`;
+    return name;
+  };
+  const isAutoName = (name, conn) => {
+    if (!name || /^connection-\d+$/.test(name)) return true;
+    const site = siteName(conn);
+    return name === site || (name.startsWith(`${site}-`) && /^\d+$/.test(name.slice(site.length + 1)));
+  };
+  const othersNames = (i) => cfg.connections.filter((_, j) => j !== i).map((c) => c.name);
 
   // ---------- connections ----------
   function statusPill(name) {
@@ -505,7 +527,9 @@ function clientApp(boot) {
                 {
                   onchange: (e) => {
                     const np = providerOf(e.target.value);
-                    cfg.connections[i] = { name: conn.name, provider: np.id, auth: { method: np.authMethods[0].id }, orgs: [] };
+                    const next = { name: conn.name, provider: np.id, auth: { method: np.authMethods[0].id }, orgs: [] };
+                    if (isAutoName(conn.name, conn)) next.name = connectionName(next, othersNames(i));
+                    cfg.connections[i] = next;
                     markDirty();
                     renderConnections();
                   },
@@ -513,7 +537,23 @@ function clientApp(boot) {
                 S.providers.map((x) => h('option', { value: x.id, selected: x.id === conn.provider }, x.label)),
               ),
             ),
-            conn.provider === 'generic' ? null : field('API address', text(['connections', i, 'apiUrl'], p.defaultApiUrl || 'https://…'), p.apiUrlHint),
+            conn.provider === 'generic'
+              ? null
+              : field(
+                  'API address',
+                  h('input', {
+                    type: 'text',
+                    value: conn.apiUrl ?? '',
+                    placeholder: p.defaultApiUrl || 'https://…',
+                    onchange: (e) => {
+                      const auto = isAutoName(conn.name, conn);
+                      set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined);
+                      if (auto) set(['connections', i, 'name'], connectionName(cfg.connections[i], othersNames(i)));
+                      renderConnections();
+                    },
+                  }),
+                  p.apiUrlHint,
+                ),
           ),
           conn.provider === 'generic' ? field('Clone URLs', lines(['connections', i, 'repos'], 'https://git.example.com/team/repo.git — one per line')) : orgsEditor(conn, i),
           signInPanel(conn, i),
@@ -537,8 +577,7 @@ function clientApp(boot) {
         {
           type: 'button',
           onclick: () => {
-            const n = cfg.connections.length + 1;
-            cfg.connections.push({ name: `connection-${n}`, provider: 'github', auth: { method: S.tools.gh ? 'gh-cli' : 'pat', ...(S.tools.gh ? {} : { token: { saved: true } }) }, orgs: [] });
+            cfg.connections.push({ name: connectionName({ provider: 'github' }, cfg.connections.map((c) => c.name)), provider: 'github', auth: { method: S.tools.gh ? 'gh-cli' : 'pat', ...(S.tools.gh ? {} : { token: { saved: true } }) }, orgs: [] });
             open[cfg.connections.length - 1] = true;
             markDirty();
             renderConnections();

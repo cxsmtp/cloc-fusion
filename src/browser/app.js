@@ -13,7 +13,8 @@ import { toCsv, toContributorsCsv } from '../report/csv.js';
 import { FREQUENCIES, suggestedScans } from '../fusion.js';
 import { UI_DEFAULTS } from '../ui/defaults.js';
 import { VERSION } from '../version.js';
-import { renameLegacyConnections } from '../legacy.js';
+import { renameLegacyConnections, offerNewModels } from '../legacy.js';
+import { connectionName, isAutoName } from '../connname.js';
 
 const D = document;
 const $ = (s) => D.querySelector(s);
@@ -124,7 +125,7 @@ function startingSettings() {
   for (const c of base.connections) c.auth = { method: 'pat' };
   try {
     const saved = JSON.parse(store.get(STORE) || 'null');
-    if (saved && Array.isArray(saved.connections) && saved.fusion) return { ...base, ...saved, connections: renameLegacyConnections(saved.connections) };
+    if (saved && Array.isArray(saved.connections) && saved.fusion) return offerNewModels({ ...base, ...saved, connections: renameLegacyConnections(saved.connections) });
   } catch {}
   return base;
 }
@@ -308,12 +309,11 @@ const renderConnections = guarded(function renderConnections() {
                 field('Name', h('input', { type: 'text', value: conn.name, onchange: (e) => {
                   const v = e.target.value.trim();
                   if (!v || cfg.connections.some((c, j) => j !== i && c.name === v)) return toast('Pick a unique name', true);
-                  for (const m of [secrets, sessions, status]) if (m[conn.name]) (m[v] = m[conn.name]), delete m[conn.name];
-                  set(['connections', i, 'name'], v);
+                  renameConnection(i, v);
                   renderConnections();
                 } })),
-                field('Platform', h('select', { onchange: (e) => (signOut(conn), set(['connections', i, 'provider'], e.target.value), set(['connections', i, 'apiUrl'], undefined), set(['connections', i, 'orgs'], []), renderConnections()) }, PLATFORMS.map((x) => h('option', { value: x.id, selected: x.id === conn.provider }, x.label)))),
-                field('API address', h('input', { type: 'url', value: conn.apiUrl || '', placeholder: p.defaultApiUrl || 'https://bitbucket.example.com', onchange: (e) => (signOut(conn), set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined), renderConnections()) }), p.apiUrlHint),
+                field('Platform', h('select', { onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'provider'], e.target.value), set(['connections', i, 'apiUrl'], undefined), set(['connections', i, 'orgs'], []))), renderConnections()) }, PLATFORMS.map((x) => h('option', { value: x.id, selected: x.id === conn.provider }, x.label)))),
+                field('API address', h('input', { type: 'url', value: conn.apiUrl || '', placeholder: p.defaultApiUrl || 'https://bitbucket.example.com', onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined))), renderConnections()) }), p.apiUrlHint),
               ),
               orgsEditor(conn, i),
               signInPanel(conn),
@@ -326,9 +326,7 @@ const renderConnections = guarded(function renderConnections() {
       {
         type: 'button',
         onclick: () => {
-          let n = cfg.connections.length + 1;
-          while (cfg.connections.some((c) => c.name === `connection-${n}`)) n++;
-          cfg.connections.push({ name: `connection-${n}`, provider: 'github', auth: { method: 'pat' }, orgs: [] });
+          cfg.connections.push({ name: connectionName({ provider: 'github' }, providerOf('github').defaultApiUrl, cfg.connections.map((c) => c.name)), provider: 'github', auth: { method: 'pat' }, orgs: [] });
           open[cfg.connections.length - 1] = true;
           save();
           renderConnections();
@@ -395,6 +393,20 @@ function freqGrid({ f, frequencies, suggestedOf, reposOf, modelOptions, changed,
       ),
     ),
   );
+}
+/** Renames a connection, carrying its token, sign-in and status over. */
+function renameConnection(i, name) {
+  const old = cfg.connections[i].name;
+  for (const m of [secrets, sessions, status]) if (m[old]) (m[name] = m[old]), delete m[old];
+  set(['connections', i, 'name'], name);
+}
+/** Changes a connection's platform or address; a name given automatically follows the new site. */
+function siteChange(i, change) {
+  const before = cfg.connections[i];
+  const auto = isAutoName(before.name, before, providerOf(before.provider)?.defaultApiUrl);
+  change();
+  const conn = cfg.connections[i];
+  if (auto) renameConnection(i, connectionName(conn, providerOf(conn.provider)?.defaultApiUrl, cfg.connections.filter((_, j) => j !== i).map((c) => c.name)));
 }
 const renderPricing = guarded(function renderPricing() {
   const f = cfg.fusion;

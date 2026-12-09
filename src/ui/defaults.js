@@ -35,8 +35,14 @@ export const UI_DEFAULTS = {
         "id": "model-2",
         "name": "opus 4.7",
         "creditsPer10k": 2.5
+      },
+      {
+        "id": "gpt-6-astra",
+        "name": "GPT-6 Astra",
+        "creditsPer10k": 18
       }
     ],
+    "offered": ["gpt-6-astra"],
     "byFrequency": {},
     "byCriticality": {}
   },
@@ -51,7 +57,7 @@ export const UI_DEFAULTS = {
       "auth": {
         "method": "gh-cli"
       },
-      "name": "github",
+      "name": "github.com",
       "orgs": "all"
     }
   ]
