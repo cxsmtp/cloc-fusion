@@ -106,7 +106,8 @@ test('Bitbucket Data Center: projects paged by nextPageStart', async () => {
     'https://bb.acme.com/rest/api/1.0/projects?limit=100': { body: { values: [{ key: 'A', name: 'Alpha' }], isLastPage: false, nextPageStart: 1 } },
     'https://bb.acme.com/rest/api/1.0/projects?limit=100&start=1': { body: { values: [{ key: 'B', name: 'Beta' }], isLastPage: true } },
   }));
-  assert.deepEqual((await bs.listOrgs(api)).map((o) => o.id), ['A', 'B']);
+  // Personal projects (~USER) are not in /projects: '@me' stands for them.
+  assert.deepEqual((await bs.listOrgs(api)).map((o) => o.id), ['@me', 'A', 'B']);
 });
 
 test('the HTTP client retries a rate limit, then succeeds', async () => {

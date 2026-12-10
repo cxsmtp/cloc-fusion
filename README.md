@@ -140,7 +140,7 @@ Every connection shows the access its token needs, and what each permission is f
 | GitLab (.com, self-managed) | Personal, group or project access token | `read_api`, `read_repository` |
 | Azure DevOps (Services, Server) | Personal access token, or Microsoft Entra ID via `az login` | Code (Read); User Profile (Read) to find your organizations (optional: a token for one organization works when the organization is named) |
 | Bitbucket Cloud | Atlassian API token with scopes (email optional), or a workspace/project access token | `read:repository`, `read:user`; `read:workspace` to list all your workspaces (optional: without it, your own workspace, others by name) |
-| Bitbucket Data Center | HTTP access token | Project read, Repository read |
+| Bitbucket Data Center | HTTP access token | Project read, Repository read ([how to test it](docs/TESTING-BITBUCKET-DATA-CENTER.md), with or without a server) |
 | Any other Git | None, username + token, or bearer token | Read access to the clone URLs |
 
 **`all` means every repository.** With `"orgs": "all"` (*Everything this token can see* in the app and the page) a scan covers every organization the sign-in lists and, on GitHub and GitLab, every other repository it can reach: your own, those shared with you as a collaborator, and those of organizations that don't appear in the list. Each repository is counted once and grouped under its real owner. Set `"includePersonal": false` to scan the organizations only. Picking organizations one by one scans just those (*My own repositories* adds the ones you own).

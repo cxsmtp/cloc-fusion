@@ -10,6 +10,11 @@ All notable changes to cloc-fusion. The format follows [Keep a Changelog](https:
 - **GPT-6 Astra**, a third default Fusion model at 18 credits per 10K LOC. Settings saved before it existed (the standalone page's browser storage, the web app's configuration file) get it once, when they load; a model you delete stays deleted.
 
 ### Changed
+- **Bitbucket Data Center**, checked end to end against a stand-in server that answers like Bitbucket (`bench/mock-bitbucket-server.js`, real git repositories), through both engines:
+  - **Dependencies were counted as code by the API engine:** Bitbucket's archives have no top folder, and the reader stripped one, so `node_modules/…` escaped the exclusions. Archives are now requested with a prefix.
+  - **An empty repository failed the git engine;** Bitbucket's "204 No Content" for its default branch now marks it empty.
+  - **Personal repositories (`~USER` projects) are included** in *Everything this token can see*.
+  - `node bench/dry-run-bitbucket-server.mjs` runs the same dry run anywhere, and [docs/TESTING-BITBUCKET-DATA-CENTER.md](docs/TESTING-BITBUCKET-DATA-CENTER.md) has the steps for a real server (a free trial one included).
 - **Each connection shows the access its token needs**, under the platform picker in the web app and the standalone page: every permission, what it is used for, which ones are optional, and that everything is read-only (`src/providers/access.js`, also in the README).
 - **Azure DevOps** needs one permission less in the standalone page: its sign-in check lists the named organization's repositories (Code read) instead of its projects.
 - **Bitbucket Cloud**:
