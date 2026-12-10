@@ -12,6 +12,7 @@ import { pipeline } from 'node:stream/promises';
 import { readTarGz, readZipFile, stripTop } from './archive.js';
 import { makeSelector, LocTally } from './loc.js';
 import { statsFromCommits } from './commits.js';
+import { nodeFetch } from './nodefetch.js';
 
 export { statsFromCommits } from './commits.js';
 
@@ -51,6 +52,8 @@ export async function analyzeRepoApi(repo, { session, conn, workDir, windowDays 
   };
   const onFile = (e, content) => tally.add(e.lang, content);
   const { url, format } = provider.archive(repo, conn);
+  // Archives via plain https: GitLab refuses fetch's Sec-Fetch-Mode header with 406 (src/nodefetch.js).
+  if (api.fetchIsDefault && !api.downloadFetch) api.downloadFetch = nodeFetch;
   const res = await api.download(url);
   if (format === 'zip') {
     await mkdir(workDir, { recursive: true });

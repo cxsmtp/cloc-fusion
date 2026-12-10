@@ -43,11 +43,15 @@ export class ApiClient {
    * @param {string[]} [o.trustedOrigins] other origins the auth headers may go to (the API root's always may)
    * @param {number} [o.maxConcurrent] requests in flight at once through this client
    */
-  constructor({ name, baseUrl, headers = {}, fetchImpl = (...args) => globalThis.fetch(...args), retries = 5, timeoutMs = 60000, trustedOrigins = [], maxConcurrent = 16 }) {
+  constructor({ name, baseUrl, headers = {}, fetchImpl, retries = 5, timeoutMs = 60000, trustedOrigins = [], maxConcurrent = 16 }) {
     this.name = name;
     this.baseUrl = String(baseUrl || '').replace(/\/+$/, '');
     this.headers = headers;
-    this.fetch = fetchImpl;
+    this.fetch = fetchImpl || ((...args) => globalThis.fetch(...args));
+    // Set by Node callers to fetch archives without fetch's Sec-Fetch-Mode header (src/nodefetch.js);
+    // only when no fetch was given, so tests and pages keep theirs.
+    this.fetchIsDefault = !fetchImpl;
+    this.downloadFetch = null;
     this.retries = retries;
     this.timeoutMs = timeoutMs;
     this.trusted = new Set([originOf(this.baseUrl), ...trustedOrigins.map(originOf)].filter(Boolean));
@@ -99,7 +103,7 @@ export class ApiClient {
           for (let hops = 0; ; hops++) {
             const auth = this.trusted.has(originOf(target));
             this.requests++;
-            res = await this.fetch(target, {
+            res = await (accept === '*/*' && this.downloadFetch ? this.downloadFetch : this.fetch)(target, {
               method,
               headers: { Accept: 'application/json', ...(IN_BROWSER ? {} : { 'User-Agent': 'cloc-fusion' }), ...(auth ? own : {}), ...(auth ? headers : {}), ...(accept ? { Accept: accept } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
               body: body ? JSON.stringify(body) : undefined,

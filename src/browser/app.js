@@ -201,7 +201,16 @@ async function signIn(conn, token, username) {
       .catch(() => {});
   } catch (err) {
     delete sessions[name];
-    status[name] = { state: 'bad', error: /could not reach/.test(err.message) ? `${err.message}. The platform may not allow sign-in from a page opened from disk (CORS); use the cloc-fusion app for it.` : err.message };
+    // Azure DevOps answers a token it refuses with no CORS headers, so the browser can only say it "could not reach" it.
+    const azureRefused = conn.provider === 'azure' && /could not reach app\.vssps|HTTP 40[13]/.test(err.message);
+    status[name] = {
+      state: 'bad',
+      error: azureRefused
+        ? 'Azure DevOps did not accept this token for your profile. It is probably limited to one organization: type that organization\'s name under Organizations, then sign in again (or create the token for "All accessible organizations", with Code read and User Profile read).'
+        : /could not reach/.test(err.message)
+          ? `${err.message}. The platform may not allow sign-in from a page opened from disk (CORS); use the cloc-fusion app for it.`
+          : err.message,
+    };
   }
   renderConnections();
   renderPlan();
