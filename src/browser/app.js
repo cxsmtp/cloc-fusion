@@ -279,6 +279,21 @@ function accessBox(acc, readOnly) {
     h('small', { class: 'ro' }, readOnly),
   );
 }
+/** GitLab.com's free plan allows 100 API requests a minute per user, and this page reads files one by one. */
+const isGitLabCom = (conn) => conn.provider === 'gitlab' && (!conn.apiUrl || /(^|\/\/|\.)gitlab\.com(\/|$)/i.test(conn.apiUrl));
+function gitlabFreeNote(conn) {
+  if (!isGitLabCom(conn)) return null;
+  return h(
+    'div',
+    { class: 'note gl-free' },
+    h(
+      'div',
+      null,
+      h('b', null, 'On the GitLab.com free plan? '),
+      'GitLab allows free accounts 100 requests a minute, and this page reads each file separately, so it measures about 6,000 files an hour. Large groups can take a long time. The page waits and carries on when GitLab says to slow down. For big groups, use the cloc-fusion app or command line: it downloads each repository in one go and is much faster. Paid GitLab.com plans and self-managed GitLab allow more.',
+    ),
+  );
+}
 /** Whether a connection's server address must be typed: no default (Bitbucket Data Center), or already set. */
 const needsAddress = (conn) => conn.provider !== 'generic' && (Boolean(conn.apiUrl) || !providerOf(conn.provider)?.defaultApiUrl);
 function signInPanel(conn) {
@@ -329,6 +344,7 @@ const renderConnections = guarded(function renderConnections() {
               { class: 'editor' },
               h('div', { class: 'grid' }, field('Platform', h('select', { onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'provider'], e.target.value), set(['connections', i, 'apiUrl'], undefined), set(['connections', i, 'orgs'], []))), renderConnections()) }, PLATFORMS.map((x) => h('option', { value: x.id, selected: x.id === conn.provider }, x.label)))), needsAddress(conn) ? field('API address', h('input', { type: 'url', value: conn.apiUrl || '', placeholder: p.defaultApiUrl || 'https://bitbucket.example.com', onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined))), renderConnections()) }), p.apiUrlHint) : null),
               accessBox(ACCESS[conn.provider], READ_ONLY),
+              gitlabFreeNote(conn),
               orgsEditor(conn, i),
               signInPanel(conn),
               h('details', { class: 'more', style: 'margin-top:10px' }, h('summary', null, needsAddress(conn) ? 'Name' : 'Name and server address (GitHub Enterprise, self-managed GitLab, Azure DevOps Server)'), h('div', { class: 'grid', style: 'margin-top:12px' }, field('Name', h('input', { type: 'text', value: conn.name, onchange: (e) => {
@@ -646,6 +662,7 @@ function renderProgress() {
       h('div', { class: 'row', style: 'justify-content:space-between;margin:10px 0 8px' }, h('div', { class: 'big-figure', style: 'font-size:30px' }, `${pct}%`), h('div', { class: 'unit' }, `${fmt(job.done)} / ${fmt(job.total)} repositories`)),
       h('div', { class: 'bar' }, h('span', { style: `width:${pct}%` })),
       job.running ? h('div', { class: 'unit', style: 'margin-top:8px' }, h('span', { class: 'spin' }), ` ${job.current || 'measuring…'}`) : null,
+      job.running && cfg.connections.some(isGitLabCom) ? h('div', { class: 'unit', style: 'margin-top:6px' }, 'GitLab.com free plans allow 100 requests a minute, so GitLab repositories measure slowly here. The page waits whenever GitLab asks it to.') : null,
       !job.running && problems.length ? h('div', { class: 'warn-box' }, `${problems.length} problem${problems.length === 1 ? '' : 's'} while listing or measuring:`, h('ul', null, problems.slice(0, 5).map((l) => h('li', null, l.replace(/^\s*✗\s*/, ''))))) : null,
       h('details', { class: 'more', style: 'margin-top:10px', open: job.running }, h('summary', null, 'Activity'), h('div', { class: 'log', id: 'log' }, job.log.join('\n'))),
     ].filter(Boolean),
