@@ -279,7 +279,7 @@ function accessBox(acc, readOnly) {
     h('small', { class: 'ro' }, readOnly),
   );
 }
-/** GitLab.com's free plan allows 100 API requests a minute per user, and this page reads files one by one. */
+/** GitLab.com's free plan allows 100 API requests a minute per user; the page reads GitLab files 100 per request. */
 const isGitLabCom = (conn) => conn.provider === 'gitlab' && (!conn.apiUrl || /(^|\/\/|\.)gitlab\.com(\/|$)/i.test(conn.apiUrl));
 function gitlabFreeNote(conn) {
   if (!isGitLabCom(conn)) return null;
@@ -290,7 +290,7 @@ function gitlabFreeNote(conn) {
       'div',
       null,
       h('b', null, 'On the GitLab.com free plan? '),
-      'GitLab allows free accounts 100 requests a minute, and this page reads each file separately, so it measures about 6,000 files an hour. Large groups can take a long time. The page waits and carries on when GitLab says to slow down. For big groups, use the cloc-fusion app or command line: it downloads each repository in one go and is much faster. Paid GitLab.com plans and self-managed GitLab allow more.',
+      'GitLab allows free accounts 100 requests a minute. The page reads 100 files per request, so it measures roughly 5,000 files a minute, and waits whenever GitLab asks it to slow down. Very large groups are quicker in the cloc-fusion app or command line, which download each repository in one go.',
     ),
   );
 }
@@ -662,7 +662,7 @@ function renderProgress() {
       h('div', { class: 'row', style: 'justify-content:space-between;margin:10px 0 8px' }, h('div', { class: 'big-figure', style: 'font-size:30px' }, `${pct}%`), h('div', { class: 'unit' }, `${fmt(job.done)} / ${fmt(job.total)} repositories`)),
       h('div', { class: 'bar' }, h('span', { style: `width:${pct}%` })),
       job.running ? h('div', { class: 'unit', style: 'margin-top:8px' }, h('span', { class: 'spin' }), ` ${job.current || 'measuring…'}`) : null,
-      job.running && cfg.connections.some(isGitLabCom) ? h('div', { class: 'unit', style: 'margin-top:6px' }, 'GitLab.com free plans allow 100 requests a minute, so GitLab repositories measure slowly here. The page waits whenever GitLab asks it to.') : null,
+      job.running && cfg.connections.some(isGitLabCom) ? h('div', { class: 'unit', style: 'margin-top:6px' }, 'GitLab.com free plans allow 100 requests a minute: if GitLab asks the page to slow down, it waits and carries on.') : null,
       !job.running && problems.length ? h('div', { class: 'warn-box' }, `${problems.length} problem${problems.length === 1 ? '' : 's'} while listing or measuring:`, h('ul', null, problems.slice(0, 5).map((l) => h('li', null, l.replace(/^\s*✗\s*/, ''))))) : null,
       h('details', { class: 'more', style: 'margin-top:10px', open: job.running }, h('summary', null, 'Activity'), h('div', { class: 'log', id: 'log' }, job.log.join('\n'))),
     ].filter(Boolean),
