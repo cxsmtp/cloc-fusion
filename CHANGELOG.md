@@ -4,6 +4,15 @@ All notable changes to cloc-fusion. The format follows [Keep a Changelog](https:
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-10
+
+For customers who don't use Git.
+
+### Added
+- **Folders and zip files: code that is not in Git.** Each folder, `.zip`, `.tar.gz` or `.tgz` file is measured as one project, with the same counting rules as a repository (languages, exclusions, the dense-file rule) and version-control folders (`.svn`, `.hg`, `$tf`…) skipped. With no commit history, each project is planned at an assumed change frequency, *About once a month* (6 scans a year) unless another is picked; the report marks it as assumed and speaks of projects.
+  - **The standalone page:** *No Git? Measure folders or zip files* at the end of the Connect step. Add a folder (or a folder of projects) or archives, pick the frequency, and calculate. Files are read in the page and never uploaded. Changing the frequency after a scan reprices at once. Connections that are not signed in are left out, so folders can be scanned alone.
+  - **The command line:** `cloc-fusion folder <path>...`, with `--each` (every folder and archive inside is a project) and `--frequency` (weekly, 2-weeks, monthly, quarterly, yearly…). Works without a configuration file, using the default pricing. The report never contains the folders' location on disk.
+
 ## [1.4.3] - 2026-12-10
 
 A simpler screen: connect, then calculate. Every integration checked against real or faithful servers.

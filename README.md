@@ -6,6 +6,7 @@ cloc-fusion connects to GitHub, GitLab, Azure DevOps and Bitbucket, across as ma
 
 - **Or just one HTML file.** Open `cloc-fusion.html` in your browser: no install, no hosting, no server. It signs in, scans and prices right in the page.
 - **A web app, not a command line.** Run it and your browser opens: sign in through the browser, check the pricing, press *Calculate Fusion credits*, and watch the credits add up.
+- **No Git? Folders and zip files too.** Code kept outside Git, or exported from SVN, TFVC, Perforce or a file share, is measured from folders and `.zip`/`.tar.gz` files: in the HTML page or with `cloc-fusion folder` ([how](#code-that-is-not-in-git)).
 - **On-premises.** It runs on your machine, next to your own GitHub Enterprise Server, GitLab, Azure DevOps Server or Bitbucket Data Center as well as the cloud platforms. Code, figures and tokens stay with you; there is no cloud service in between.
 - **You choose the models.** Pick which Fusion model each repository gets by change frequency or one by one, in the app or right in the HTML report, and every total follows.
 - **Nothing to install.** One file for Windows, macOS or Linux, with no runtime, git or packages needed.
@@ -159,6 +160,7 @@ Every connection shows the access its token needs, and what each permission is f
 | `init` | Setup wizard: connections, organizations, Fusion pricing |
 | `scan` | Discover, measure, price and write the reports |
 | `list` | Show what a scan would cover, without measuring |
+| `folder <path>...` | No Git: measure folders and `.zip`/`.tar.gz` files as projects. `--each`, `--frequency` ([details](#code-that-is-not-in-git)) |
 | `price` | Re-price an existing report (new rate, period, extra %, models or repository rules) without rescanning; `--config` also takes settings downloaded from a report |
 | `doctor` | Check the engine and every connection's sign-in |
 | `ai-plan` | Ask Claude for a phased onboarding plan (optional) |
@@ -202,6 +204,24 @@ So a 300 KB one-line bundle counts as 7,680 lines, not 1. A file too big to read
 **Commits** means non-merge commits on the default branch within the window (365 days by default), plus active authors and the last commit date. A repository younger than the window uses its own age.
 
 **Contributors (90 days)** come from the commit history: everyone who committed to the default branch in the last 90 days, with their name, email, commits and the repositories they contributed to. Each person is listed once by email (case-insensitive) and counted once across the estate and per organization. Bots (dependabot, renovate, github-actions, any `[bot]` account, and any you name with `"bots": ["svc-*", "*jenkins*"]` in the configuration) are listed as bots and not counted as developers. The list is in the report's *Contributors* section and in `cloc-fusion-contributors.csv`. Someone who commits under two email addresses is listed twice.
+
+### Code that is not in Git
+
+For teams that keep code in folders, on a file share, or in SVN, TFVC or Perforce (export or check out the code first). Each folder, `.zip`, `.tar.gz` or `.tgz` file is one project, counted with exactly the same rules as a repository: the same languages, the same exclusions (dependencies, build output, minified files), the dense-file rule, and version-control folders (`.git`, `.svn`, `.hg`, `$tf`…) skipped.
+
+There is no commit history, so the Fusion cadence cannot come from commits: each project is planned at an **assumed change frequency**, *About once a month* (6 scans a year) unless you pick another. The report marks it as assumed. Repository rules (scans, model, lines, exclude) apply by project name as usual.
+
+**In the HTML page:** open *No Git? Measure folders or zip files* at the end of the Connect step, add a folder or `.zip`/`.tar.gz` files, pick the change frequency, and press *Calculate Fusion credits*. The files are read in the page; nothing is uploaded. Tick *Each folder or archive inside the folder I pick is its own project* to add a whole folder of projects at once. Git connections that are not signed in are left out, so you can scan folders alone.
+
+**On the command line:**
+
+```
+cloc-fusion folder ./payments ./web-portal.zip            # two projects
+cloc-fusion folder /srv/code --each                        # every folder and archive inside /srv/code
+cloc-fusion folder /srv/code --each --frequency 2-weeks    # changes about every 2 weeks: 12 scans a year
+```
+
+`--frequency` takes `weekly` (52 scans a year), `1-5-week` (26), `2-weeks` (12), `monthly` (6), `2-months` (4), `quarterly` (4), `6-months` (2), `yearly` (1) or `dormant` (1). Pricing comes from `cloc-fusion.config.json` when there is one, otherwise the defaults; `--credits-per-10k`, `--period-months` and the other pricing options work as for `scan`. The report never contains the folders' location on disk.
 
 ### Reports
 

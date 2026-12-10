@@ -8,7 +8,7 @@
 import { TarParser, stripTop, concatBytes } from '../tar.js';
 import { makeSelector, LocTally } from '../loc.js';
 import { statsFromCommits } from '../commits.js';
-import { languageByName } from '../languages.js';
+import { languageByName, VCS_DIRS } from '../languages.js';
 import { pool } from '../pool.js';
 
 const DAY = 86400000;
@@ -230,6 +230,69 @@ export async function readGitLabTree(api, repo, { select, tally, maxFileBytes, s
   };
   await pool(batches, concurrency, batch);
   return blobs.length;
+}
+
+/**
+ * Measure code picked from this computer (no Git): a folder's files ([{ path, file }], paths
+ * relative to the project) or one archive File (.zip, .tar.gz). Nothing leaves the browser. There is
+ * no history, so the result carries `assumedFrequency` for the Fusion cadence.
+ */
+export async function measureLocalProject(project, { frequency = 'month', windowDays = 365, exclude = [], include = [], maxFileBytes = 2 * 1024 * 1024, countMinified = false, maxArchiveBytes = 1024 ** 3, countCategories, locBasis, signal } = {}) {
+  const tally = new LocTally();
+  const select = makeSelector({ exclude, include, maxFileBytes: Infinity, countMinified });
+  const pick = (path) => (path.split('/').slice(0, -1).some((d) => VCS_DIRS.has(d)) ? null : select(path));
+  let treeFiles = 0;
+  if (project.kind === 'dir') {
+    for (const { path, file } of project.files) {
+      if (signal?.aborted) throw new Error('stopped');
+      treeFiles++;
+      const lang = pick(path);
+      if (!lang) continue;
+      if (file.size > maxFileBytes) tally.addBySize(lang, file.size);
+      else tally.add(lang, new Uint8Array(await file.arrayBuffer()));
+    }
+  } else {
+    const onEntry = (e) => {
+      treeFiles++;
+      e.lang = pick(e.path);
+      if (e.lang && e.size > maxFileBytes) {
+        tally.addBySize(e.lang, e.size);
+        return false;
+      }
+      return Boolean(e.lang);
+    };
+    const onFile = (e, content) => tally.add(e.lang, content);
+    if (project.kind === 'zip') {
+      if (project.file.size > maxArchiveBytes) throw tooBig(maxArchiveBytes);
+      await readZipBytes(new Uint8Array(await project.file.arrayBuffer()), { onEntry, onFile, maxFileBytes, maxArchiveBytes });
+    } else await readTarGzWeb(project.file.stream(), { onEntry, onFile, maxFileBytes, maxArchiveBytes, signal });
+  }
+  return { headSha: null, branch: null, commits: null, authors: null, weekly: [], lastCommitAt: null, windowDays, treeFiles, engine: 'local', assumedFrequency: frequency, ...tally.summary({ countCategories, locBasis }) };
+}
+
+/**
+ * The projects in a folder picked in the page (each File's webkitRelativePath starts with the
+ * folder's name): the folder itself, or with `each` every folder and archive directly inside it.
+ */
+export function projectsFromFolder(files, { each = false } = {}) {
+  const list = [...files].map((file) => ({ file, parts: String(file.webkitRelativePath || file.name).split('/') }));
+  if (!list.length) return [];
+  const root = list[0].parts[0];
+  if (!each) return [{ kind: 'dir', name: root, org: 'folders', files: list.map(({ file, parts }) => ({ file, path: parts.slice(1).join('/') })) }];
+  const dirs = new Map();
+  const out = [];
+  for (const { file, parts } of list) {
+    if (parts.length === 2) {
+      const kind = /\.zip$/i.test(file.name) ? 'zip' : /\.(tar\.gz|tgz)$/i.test(file.name) ? 'tgz' : null;
+      if (kind) out.push({ kind, name: file.name.replace(/\.(zip|tar\.gz|tgz)$/i, ''), org: root, file });
+      continue; // loose files at the top belong to no project
+    }
+    const sub = parts[1];
+    if (sub.startsWith('.')) continue;
+    if (!dirs.has(sub)) dirs.set(sub, { kind: 'dir', name: sub, org: root, files: [] });
+    dirs.get(sub).files.push({ file, path: parts.slice(2).join('/') });
+  }
+  return [...dirs.values(), ...out].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**

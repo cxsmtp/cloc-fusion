@@ -36,6 +36,9 @@ export function toHtml(report) {
   const toMeasure = Math.max(1, k.discovered - k.skipped);
   const readyPct = k.discovered ? Math.min(100, Math.round((k.measured / toMeasure) * 100)) : 0;
   const weekly = t.commits / Math.max(1, report.settings.windowDays / 7);
+  // Folders and archives (cloc-fusion folder) have no history: projects, with an assumed cadence.
+  const local = report.repos.length > 0 && report.repos.every((r) => r.engine === 'local' || r.provider === 'local');
+  const hasLocal = report.repos.some((r) => r.engine === 'local' || r.provider === 'local');
   const generated = new Date(report.generatedAt);
   const digits = (v) => (v < 100 ? 1 : 0);
 
@@ -325,8 +328,8 @@ ${BRAND_CSS}
 <section class="glass hero reveal" aria-labelledby="hero-title">
 <div>
 <div class="eyebrow">Fusion readiness${report.partial ? ' · partial scan' : ''}</div>
-<h1 id="hero-title"><span class="grad">${num(k.measured)} ${k.measured === 1 ? 'repository' : 'repositories'}</span> sized and ready for Fusion</h1>
-<p>${num(t.lines)} lines of code, ${num(t.commits)} commits and ${num(dev.total)} contributing developer${dev.total === 1 ? '' : 's'} in the last 90 days, across ${num(report.byOrg.length)} ${report.byOrg.length === 1 ? 'organization' : 'organizations'}. Every repository now has a Fusion cadence matched to how fast it changes, so unknown issues surface as fast as your teams ship.</p>
+<h1 id="hero-title"><span class="grad">${num(k.measured)} ${local ? (k.measured === 1 ? 'project' : 'projects') : k.measured === 1 ? 'repository' : 'repositories'}</span> sized and ready for Fusion</h1>
+${local ? `<p>${num(t.lines)} lines of code in ${num(k.measured)} ${k.measured === 1 ? 'project' : 'projects'} read from folders and archives. They have no commit history, so each is planned at an assumed change frequency (${esc(report.repos.find((r) => r.frequencyLabel)?.frequencyLabel?.replace(/ \(assumed.*$/, '').toLowerCase() || 'monthly')} unless set otherwise), which sets its Fusion cadence.</p>` : `<p>${num(t.lines)} lines of code, ${num(t.commits)} commits and ${num(dev.total)} contributing developer${dev.total === 1 ? '' : 's'} in the last 90 days, across ${num(report.byOrg.length)} ${report.byOrg.length === 1 ? 'organization' : 'organizations'}. Every repository now has a Fusion cadence matched to how fast it changes, so unknown issues surface as fast as your teams ship.</p>`}
 <div class="hero-actions">
 <button type="button" class="golden" id="csv-all">${ICONS.download}<span>Download the Fusion plan</span></button>
 <button type="button" id="to-repos">${ICONS.repo}<span>Explore repositories</span></button>
@@ -346,10 +349,10 @@ ${BRAND_CSS}
 <ol class="glass journey reveal" aria-label="Progress">${journey}</ol>
 
 <section class="tiles">
-${tile('Repositories', count(k.measured), `${num(k.discovered)} found · ${num(k.skipped)} skipped${k.failed ? ` · <span class="bad">${num(k.failed)} failed</span>` : ''}`, ICONS.repo)}
+${tile(local ? 'Projects' : 'Repositories', count(k.measured), `${num(k.discovered)} found · ${num(k.skipped)} skipped${k.failed ? ` · <span class="bad">${num(k.failed)} failed</span>` : ''}`, ICONS.repo)}
 ${tile('Lines of code', count(t.lines), `${num(t.units)} × 10K units, each repository rounded up`, ICONS.code)}
-${tile('Commits in window', count(t.commits), `${num(weekly, 1)} a week across the estate`, ICONS.pulse)}
-${tile('Developers · 90 days', count(dev.total), `Unique across repositories · ${num(dev.bots || 0)} bot${dev.bots === 1 ? '' : 's'} listed separately${devNote}`, ICONS.people, 'tile-devs')}
+${local ? '' : `${tile('Commits in window', count(t.commits), `${num(weekly, 1)} a week across the estate`, ICONS.pulse)}
+`}${local ? '' : tile('Developers · 90 days', count(dev.total), `Unique across repositories · ${num(dev.bots || 0)} bot${dev.bots === 1 ? '' : 's'} listed separately${devNote}`, ICONS.people, 'tile-devs')}
 ${tile('Fusion scans', count(t.scans), `${num(t.unitScans)} 10K-unit scans over ${num(f.periodMonths)} months`, ICONS.scan, 'tile-scans')}
 ${tile('Fusion credits', priced ? count(c.total, digits(c.total)) : '—', priced ? `${num(c.bundles)} bundle${c.bundles === 1 ? '' : 's'} of ${num(c.settings.bundleCredits)}` : '<span class="warn">Set credits per 10K LOC</span>', ICONS.spark, 'tile-credits')}
 </section>
@@ -357,7 +360,7 @@ ${tile('Fusion credits', priced ? count(c.total, digits(c.total)) : '—', price
 ${tuneSection(ICONS)}
 
 <h2 class="reveal">Fusion cadence <span class="n-chip">by change frequency</span></h2>
-<p class="lede reveal">Every commit to the default branch runs a pipeline, so commit frequency sets the scan frequency. More than 5 commits a week means one Fusion scan a week, 1 to 5 means one every 2 weeks, and so on: the same rules as the Cx Credits Calculator. Credits = 10K units × Fusion scans × the model's credits per 10K LOC.</p>
+<p class="lede reveal">Every commit to the default branch runs a pipeline, so commit frequency sets the scan frequency. More than 5 commits a week means one Fusion scan a week, 1 to 5 means one every 2 weeks, and so on: the same rules as the Cx Credits Calculator. Credits = 10K units × Fusion scans × the model's credits per 10K LOC.${hasLocal ? ' Projects read from folders or archives have no commits: each is placed at the change frequency assumed for it.' : ''}</p>
 <div class="glass panel reveal" id="cadence">${cadence}</div>
 
 <div class="grid2">

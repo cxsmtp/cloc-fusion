@@ -37,6 +37,7 @@ const page = `<!doctype html>
 <style>${THEME_CSS}${UI_CSS}${BRAND_CSS}
 .note{display:flex;gap:10px;align-items:flex-start;margin-top:14px;padding:12px 14px;border-radius:14px;font-size:12.5px;color:var(--muted);border:1px solid var(--ng-glass-line);background:color-mix(in srgb,var(--surface-2) 70%,transparent)}
 .note b{color:var(--text)}
+.local{margin-top:16px;padding-top:14px;border-top:1px solid var(--ng-glass-line)}.local summary{cursor:pointer}.local .field{margin-top:14px}.local-list{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:6px}.local-list li{display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--ng-glass-line);border-radius:12px}.local-list li span{flex:0 1 auto;font-weight:600;overflow-wrap:anywhere}.local-list li small{flex:1}
 </style>
 </head>
 <body>
@@ -58,7 +59,7 @@ const page = `<!doctype html>
 <h1>How many <span class="grad">Fusion</span> credits do you need?</h1>
 <p>Connect your Git platform, then press <b>Calculate Fusion credits</b>. Everything is counted in this page; your token stays in its memory and nothing is installed or hosted.</p>
 </section>
-<section class="glass card"><div class="card-h"><span class="step">1</span><h2>Connect</h2></div><p class="lede">Pick your platform and paste a token: <b>Create a token</b> opens the right page, and the access it needs is listed. Add more connections for more platforms.</p><div id="connections"></div></section>
+<section class="glass card"><div class="card-h"><span class="step">1</span><h2>Connect</h2></div><p class="lede">Pick your platform and paste a token: <b>Create a token</b> opens the right page, and the access it needs is listed. Add more connections for more platforms. <b>No Git?</b> Add folders or zip files at the end of this step.</p><div id="connections"></div><div id="local"></div></section>
 <details class="glass card options" id="options"><summary><span class="card-h"><span class="step">2</span><h2>Options <small>optional</small></h2></span><span class="lede">Fusion models and pricing, how often each repository is scanned, what counts as code, repository rules. The defaults suit most estates: open this only to change them.</span></summary>
 <h3 class="sub">Fusion pricing</h3><p class="lede">Credits = 10K units of code × Fusion scans × the model's credits per 10K LOC. The estimate follows every change.</p><div id="pricing"></div>
 <h3 class="sub">What counts</h3><p class="lede">What counts as code, and how far back to look at commits.</p><div id="settings"></div>

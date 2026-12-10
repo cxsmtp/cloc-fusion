@@ -1,7 +1,7 @@
 // The report object from measured repositories: change frequency, Fusion scans and credits, and
 // the breakdowns. Pure (no Node APIs), so the CLI, the web app and the standalone HTML page share it.
 import { VERSION } from '../version.js';
-import { frequencyOf, frequencyLabel, fusionEstimate, creditSummary } from '../fusion.js';
+import { FREQUENCIES, frequencyOf, frequencyLabel, fusionEstimate, creditSummary } from '../fusion.js';
 import { globToRegExp } from '../languages.js';
 import { DEV_WINDOW_DAYS, contributorKey, isBot } from '../commits.js';
 
@@ -34,13 +34,15 @@ export function buildReport(cfg, repos, problems = [], { started = Date.now(), p
   const rows = repos.map((r) => {
     const measured = r.analyzedAt && !r.error;
     const windowDays = r.windowDays || cfg.windowDays;
-    const f = frequencyOf(r.commits ?? 0, windowDays);
+    // A folder or archive has no history: its frequency is the one assumed for it.
+    const assumed = FREQUENCIES.some((x) => x.id === r.assumedFrequency) ? r.assumedFrequency : null;
+    const f = assumed ? { id: assumed, perWeek: null } : frequencyOf(r.commits ?? 0, windowDays);
     return {
       ...r,
       frequency: measured ? f.id : null,
-      frequencyLabel: measured ? frequencyLabel(f.id) : null,
-      commitsPerWeek: measured ? Math.round(f.perWeek * 100) / 100 : null,
-      commitsPerMonth: measured ? Math.round(((r.commits ?? 0) / windowDays) * 30.44 * 10) / 10 : null,
+      frequencyLabel: measured ? `${frequencyLabel(f.id)}${assumed ? ' (assumed: no history)' : ''}` : null,
+      commitsPerWeek: measured && !assumed ? Math.round(f.perWeek * 100) / 100 : null,
+      commitsPerMonth: measured && !assumed ? Math.round(((r.commits ?? 0) / windowDays) * 30.44 * 10) / 10 : null,
       included: measured && !r.skip,
     };
   });

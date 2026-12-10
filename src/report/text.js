@@ -17,11 +17,14 @@ export function consoleSummary(report, { top = 15 } = {}) {
   const t = report.totals;
   const k = report.counts;
   const out = [];
+  // Folders and archives only (cloc-fusion folder): projects, and no history to report.
+  const local = report.repos.length > 0 && report.repos.every((r) => r.engine === 'local' || r.provider === 'local');
+  const noun = local ? 'projects' : 'repositories';
   out.push('');
-  out.push(`Repositories: ${num(k.discovered)} found, ${num(k.measured)} measured, ${num(k.skipped)} skipped, ${num(k.failed)} failed`);
-  out.push(`Lines of code: ${num(t.lines)} in ${num(t.repos)} repositories (${num(t.units)} × 10K units)`);
-  out.push(`Commits in the window: ${num(t.commits)}`);
-  if (report.developers) out.push(`Contributing developers, last 90 days: ${num(report.developers.total)} unique (plus ${num(report.developers.bots || 0)} bots, listed separately)`);
+  out.push(`${local ? 'Projects' : 'Repositories'}: ${num(k.discovered)} found, ${num(k.measured)} measured, ${num(k.skipped)} skipped, ${num(k.failed)} failed`);
+  out.push(`Lines of code: ${num(t.lines)} in ${num(t.repos)} ${noun} (${num(t.units)} × 10K units)`);
+  if (!local) out.push(`Commits in the window: ${num(t.commits)}`);
+  if (report.developers && !local) out.push(`Contributing developers, last 90 days: ${num(report.developers.total)} unique (plus ${num(report.developers.bots || 0)} bots, listed separately)`);
   out.push(`Suggested Fusion scans over ${report.settings.fusion.periodMonths} months: ${num(t.scans)} (${num(t.unitScans)} 10K-unit scans)`);
   out.push(creditsLine(report));
   out.push('');
@@ -32,8 +35,8 @@ export function consoleSummary(report, { top = 15 } = {}) {
   }
   const rows = report.repos.filter((r) => r.included && r.units).slice(0, top);
   if (rows.length) {
-    out.push(`Busiest ${rows.length} repositories:`);
-    out.push(pad([['Repository', 'LOC', 'Commits/wk', 'Scans', 'Credits'], ...rows.map((r) => [r.fullName.length > 50 ? '…' + r.fullName.slice(-49) : r.fullName, num(r.lines), num(r.commitsPerWeek, 1), num(r.scans), r.credits === null ? '—' : num(r.credits, 1)])]));
+    out.push(local ? `Projects${report.repos.filter((r) => r.included && r.units).length > rows.length ? ` (first ${rows.length}, by name)` : ''}:` : `Busiest ${rows.length} repositories:`);
+    out.push(pad([[local ? 'Project' : 'Repository', 'LOC', ...(local ? [] : ['Commits/wk']), 'Scans', 'Credits'], ...rows.map((r) => [r.fullName.length > 50 ? '…' + r.fullName.slice(-49) : r.fullName, num(r.lines), ...(local ? [] : [num(r.commitsPerWeek, 1)]), num(r.scans), r.credits === null ? '—' : num(r.credits, 1)])]));
   }
   return out.join('\n');
 }
