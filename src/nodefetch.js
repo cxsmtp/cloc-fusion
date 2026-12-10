@@ -8,7 +8,6 @@ import http from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
 import net from 'node:net';
-import { Readable } from 'node:stream';
 
 const ipv4 = (s) => (net.isIPv4(s) ? s.split('.').reduce((n, x) => (n << 8) + Number(x), 0) >>> 0 : null);
 
@@ -44,6 +43,41 @@ export function proxyFor(target, env = process.env) {
   }
 }
 
+/**
+ * A Node stream as a web ReadableStream, with backpressure and a single close. Readable.toWeb is
+ * not used: on Node 18 a stream converted with it and back (Readable.fromWeb) closes twice and
+ * throws "Controller is already closed".
+ */
+function webStream(res) {
+  let done = false;
+  const finish = (fn) => {
+    if (done) return;
+    done = true;
+    try {
+      fn();
+    } catch {}
+  };
+  return new ReadableStream({
+    start(c) {
+      res.on('data', (chunk) => {
+        if (done) return;
+        c.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+        if (c.desiredSize <= 0) res.pause();
+      });
+      res.on('end', () => finish(() => c.close()));
+      res.on('error', (err) => finish(() => c.error(err)));
+      res.on('aborted', () => finish(() => c.error(new Error('the download was cut off'))));
+    },
+    pull() {
+      res.resume();
+    },
+    cancel() {
+      done = true;
+      res.destroy();
+    },
+  });
+}
+
 const proxyAuth = (p) => (p.username ? { 'Proxy-Authorization': `Basic ${Buffer.from(`${decodeURIComponent(p.username)}:${decodeURIComponent(p.password)}`).toString('base64')}` } : {});
 
 /** A fetch-compatible GET/HEAD for downloads: (url, { method, headers, signal }) → Response. */
@@ -59,7 +93,7 @@ export function nodeFetch(url, { method = 'GET', headers = {}, signal } = {}) {
       const status = res.statusCode;
       const empty = method === 'HEAD' || [204, 205, 304].includes(status);
       if (empty) res.resume();
-      resolve(new Response(empty ? null : Readable.toWeb(res), { status, statusText: res.statusMessage, headers: h }));
+      resolve(new Response(empty ? null : webStream(res), { status, statusText: res.statusMessage, headers: h }));
     };
     const send = (options) => {
       const req = (secure ? https : http).request({ method, headers: { ...headers, Host: u.host }, signal, ...options }, respond);
