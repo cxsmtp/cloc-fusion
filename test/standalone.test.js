@@ -116,7 +116,96 @@ test('browser engine: when GitHub refuses the archive, lines are estimated and m
   assert.equal(est.loc, 1000);
   assert.equal(est.mainLanguage, 'JavaScript');
   // Other platforms allow their archives: a failure there is an error, not an estimate.
-  await assert.rejects(measureRepo(repo, { session: { provider: providerOf('gitlab'), api }, conn: { provider: 'gitlab' } }), /could not reach/);
+  await assert.rejects(measureRepo(repo, { session: { provider: providerOf('bitbucket'), api }, conn: { provider: 'bitbucket' } }), /could not reach/);
+});
+
+test('browser engine: GitLab is read file by file (its archive endpoint refuses browsers), lines exact', async () => {
+  const provider = providerOf('gitlab');
+  const files = {
+    a1: ['src/app.js', 'const a = 1;\n// note\nconst b = 2;\n'],
+    a2: ['node_modules/x/index.js', 'var x = 1;\n'.repeat(40)],
+    a3: ['README.md', '# hi\n'],
+    a4: ['big.min.js', 'x'],
+  };
+  const fetched = [];
+  const api = {
+    paginate: async (path) => {
+      assert.match(path, /^\/projects\/42\/repository\/tree\?recursive=true&per_page=100&pagination=keyset&ref=main$/);
+      return [{ type: 'tree', path: 'src' }, ...Object.entries(files).map(([id, [path]]) => ({ type: 'blob', id, path }))];
+    },
+    download: async (path) => {
+      if (/archive/.test(path)) throw new Error('the archive must not be requested');
+      const id = path.match(/\/blobs\/(\w+)\/raw$/)[1];
+      fetched.push(files[id][0]);
+      return new Response(files[id][1]);
+    },
+    url: (path) => `https://gitlab.example.com/api/v4${path}`,
+    // An older server: no GraphQL blobs, so every file is read on its own.
+    get: async (url) => {
+      assert.equal(url, 'https://gitlab.example.com/api/graphql');
+      throw Object.assign(new Error('GitLab: POST /api/graphql → HTTP 404'), { status: 404 });
+    },
+  };
+  const session = { provider: { ...provider, commits: async () => ({ commits: [], lastCommitAt: null }) }, api };
+  const m = await measureRepo({ id: 42, fullName: 'acme/api', defaultBranch: 'main' }, { session, conn: { provider: 'gitlab' } });
+  assert.equal(m.engine, 'browser');
+  assert.equal(m.locEstimated, false);
+  assert.equal(m.loc, 2, 'code lines of src/app.js');
+  assert.equal(m.treeFiles, 4);
+  // Only files that count are read: no dependencies, no excluded minified files.
+  assert.deepEqual(fetched.sort(), ['README.md', 'src/app.js']);
+});
+
+test('browser engine: GitLab files are read 100 per GraphQL request, with halves on failure and raw for the rest', async () => {
+  const provider = providerOf('gitlab');
+  const { GITLAB_BATCH } = await import('../src/browser/engine.js');
+  // 250 files that count, one binary, one that GraphQL does not return as text, one too big.
+  const tree = [];
+  for (let i = 0; i < 250; i++) tree.push({ type: 'blob', id: `f${i}`, path: `src/f${i}.js` });
+  tree.push({ type: 'blob', id: 'bin', path: 'src/bin.js' }, { type: 'blob', id: 'raw', path: 'src/raw.js' }, { type: 'blob', id: 'huge', path: 'src/huge.js' });
+  const posts = [];
+  const raw = [];
+  let failOnce = true;
+  const api = {
+    url: (path) => `https://gitlab.com/api/v4${path}`,
+    paginate: async () => tree,
+    download: async (path) => {
+      raw.push(path);
+      assert.match(path, /\/blobs\/raw\/raw$/);
+      return new Response('const r = 1;\n');
+    },
+    get: async (url, { method, body }) => {
+      assert.equal(url, 'https://gitlab.com/api/graphql');
+      assert.equal(method, 'POST');
+      assert.match(body.query, /^query\(/, 'a query, never a mutation');
+      assert.equal(body.variables.p, 'acme/api');
+      assert.equal(body.variables.ref, 'main');
+      posts.push(body.variables.paths.length);
+      assert.ok(body.variables.paths.length <= GITLAB_BATCH);
+      // The first request fails once (too big an answer): it is retried as two halves.
+      if (failOnce) {
+        failOnce = false;
+        throw Object.assign(new Error('GitLab: POST /api/graphql → HTTP 502'), { status: 502 });
+      }
+      const nodes = body.variables.paths.map((path) =>
+        path === 'src/bin.js' ? { path, rawSize: 4, rawTextBlob: 'a\0b\n' }
+        : path === 'src/raw.js' ? { path, rawSize: 13, rawTextBlob: null }
+        : path === 'src/huge.js' ? { path, rawSize: 9 * 1024 * 1024, rawTextBlob: null }
+        : { path, rawSize: 12, rawTextBlob: 'const a = 1;\n' });
+      return { data: { project: { repository: { blobs: { nodes } } } } };
+    },
+  };
+  const session = { provider: { ...provider, commits: async () => ({ commits: [], lastCommitAt: null }) }, api };
+  const m = await measureRepo({ id: 42, fullName: 'acme/api', defaultBranch: 'main' }, { session, conn: { provider: 'gitlab' } });
+  assert.equal(m.treeFiles, 253);
+  assert.equal(m.locEstimated, false);
+  // 250 one-line files + the raw one + the huge one counted from its size; the binary one skipped.
+  assert.equal(m.files, 252);
+  assert.ok(m.loc > 251);
+  // 253 files: 3 batches of at most 100, the first split into halves after its failure.
+  // (two run at a time, so in any order)
+  assert.deepEqual(posts.sort((a, b) => a - b), [50, 50, 53, 100, 100]);
+  assert.equal(raw.length, 1, 'only the file GraphQL did not return is read raw');
 });
 
 test('cloc-fusion.html is built from this version and its script parses', () => {

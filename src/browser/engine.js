@@ -9,6 +9,7 @@ import { TarParser, stripTop, concatBytes } from '../tar.js';
 import { makeSelector, LocTally } from '../loc.js';
 import { statsFromCommits } from '../commits.js';
 import { languageByName } from '../languages.js';
+import { pool } from '../pool.js';
 
 const DAY = 86400000;
 /** Bytes of source per counted line, for the estimate (measured on real code: 45–55). */
@@ -156,6 +157,81 @@ export async function estimateFromLanguages(api, repo, { countCategories = ['cod
   return { loc, files: 0, code: loc, comment: 0, blank: 0, byCategory: {}, languages, mainLanguage: top };
 }
 
+/** Files read per GitLab GraphQL request: GitLab caps a query's complexity at 250, about 115 files. */
+export const GITLAB_BATCH = 100;
+const BLOBS_QUERY = 'query($p:ID!,$paths:[String!]!,$ref:String){project(fullPath:$p){repository{blobs(paths:$paths,ref:$ref){nodes{path rawSize rawTextBlob}}}}}';
+
+/**
+ * Count a GitLab repository without its archive, which GitLab refuses to web pages (406).
+ * The file list comes from the tree API (100 entries a request); the files themselves from GraphQL,
+ * 100 per request. GitLab.com's free plan allows 100 requests a minute: with the tree requests that is
+ * roughly 5,000 files a minute, where one request per file read 100. A server without GraphQL blobs (old
+ * self-managed GitLab) is read one file per request, as before.
+ */
+export async function readGitLabTree(api, repo, { select, tally, maxFileBytes, signal, concurrency = 2, onProgress = () => {} }) {
+  const id = encodeURIComponent(repo.id);
+  const ref = repo.defaultBranch;
+  const items = await api.paginate(`/projects/${id}/repository/tree?recursive=true&per_page=100&pagination=keyset&ref=${encodeURIComponent(ref)}`);
+  const blobs = items.filter((it) => it.type === 'blob');
+  const wanted = blobs.map((it) => [it, select(it.path)]).filter(([, lang]) => lang);
+  let done = 0;
+  const count = (lang, text, size) => {
+    if (size > maxFileBytes) tally.addBySize(lang, size); // too big to read whole: counted like a dense file
+    else if (!text.slice(0, 8000).includes('\0')) tally.add(lang, text);
+  };
+  const one = async ([it, lang]) => {
+    const res = await api.download(`/projects/${id}/repository/blobs/${encodeURIComponent(it.id)}/raw`, { retries: 6 });
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > maxFileBytes) tally.addBySize(lang, bytes.length);
+    else tally.add(lang, bytes);
+  };
+  const graphql = api.url('/projects').replace(/\/api\/v4\/projects$/, '/api/graphql');
+  const batches = [];
+  for (let i = 0; i < wanted.length; i += GITLAB_BATCH) batches.push(wanted.slice(i, i + GITLAB_BATCH));
+  // Only ever POST to GitLab's GraphQL endpoint (it reads); an unusual API address reads file by file.
+  let noGraphql = !graphql.endsWith('/api/graphql');
+  const batch = async (group) => {
+    if (signal?.aborted) return;
+    if (!noGraphql) {
+      let nodes = null;
+      try {
+        const data = await api.get(graphql, { method: 'POST', body: { query: BLOBS_QUERY, variables: { p: repo.fullName, paths: group.map(([it]) => it.path), ref } } });
+        nodes = data?.data?.project?.repository?.blobs?.nodes ?? null;
+        if (!nodes && data?.errors?.length) throw new Error(data.errors[0].message);
+      } catch (err) {
+        // A 404, or a schema without blobs: an older server. Anything else (a too-big answer, a
+        // timeout) is retried as two halves, down to single files.
+        if (err.status === 404 || /doesn't exist on type|Field 'blobs'/i.test(err.message)) noGraphql = true;
+        // Refused (sign-in, permission, or rate limit after http.js waited it out): splitting sends more.
+        else if (err.status && err.status < 500) throw err;
+        else if (group.length > 1) {
+          const half = Math.ceil(group.length / 2);
+          await batch(group.slice(0, half));
+          return batch(group.slice(half));
+        } else throw err;
+      }
+      if (nodes) {
+        const byPath = new Map(nodes.map((n) => [n.path, n]));
+        for (const entry of group) {
+          const n = byPath.get(entry[0].path);
+          if (n && typeof n.rawTextBlob === 'string') count(entry[1], n.rawTextBlob, Number(n.rawSize) || 0);
+          else if (n && Number(n.rawSize) > maxFileBytes) tally.addBySize(entry[1], Number(n.rawSize));
+          else await one(entry); // not returned as text: read it raw
+          onProgress(++done, wanted.length);
+        }
+        return;
+      }
+    }
+    await pool(group, 3, async (entry) => {
+      if (signal?.aborted) return;
+      await one(entry);
+      onProgress(++done, wanted.length);
+    });
+  };
+  await pool(batches, concurrency, batch);
+  return blobs.length;
+}
+
 /**
  * Measure one repository from the page. `session` is { provider, api }; options as the API engine's.
  * Returns the same shape as the CLI engines, plus `locEstimated` when lines are an estimate.
@@ -195,6 +271,11 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
   const onFile = (e, content) => tally.add(e.lang, content);
   let sum;
   let locEstimated = false;
+  if (provider.id === 'gitlab') {
+    onPhase('count');
+    treeFiles = await readGitLabTree(api, repo, { select, tally, maxFileBytes, signal });
+    return finish(tally.summary({ countCategories, locBasis }), false);
+  }
   try {
     if (session.archiveBlocked) throw new Error('could not reach the archive host');
     // A refused download fails the same way every time: one retry, not five.
@@ -212,7 +293,9 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
     sum = await estimateFromLanguages(api, repo, { countCategories });
     locEstimated = true;
   }
-  return {
+  return finish(sum, locEstimated);
+  function finish(sum, locEstimated) {
+    return {
     headSha: null,
     branch: repo.defaultBranch,
     commits: stats.commits,
@@ -227,5 +310,6 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
     engine: locEstimated ? 'estimate' : 'browser',
     locEstimated,
     ...sum,
-  };
+    };
+  }
 }

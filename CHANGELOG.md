@@ -4,6 +4,41 @@ All notable changes to cloc-fusion. The format follows [Keep a Changelog](https:
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-10
+
+A simpler screen: connect, then calculate. Every integration checked against real or faithful servers.
+
+### Added
+- **Fusion models: Opus 5.5 (the default, 2 credits per 10K LOC), Haiku 5.5 (1.5), Mythos (10) and GPT-6 Astra (18).** Until now no default model was set, so the first in the list was used. Settings saved before Mythos and GPT-6 Astra existed (the standalone page's browser storage, the web app's configuration file) get them once, when they load; a model you delete stays deleted, and your own rates are kept.
+- **GitLab in the standalone page.** GitLab refuses archive downloads from any web page, so the page lists each repository's files with GitLab's tree API and reads them 100 at a time through GitLab's GraphQL API (`blobs`), with exact line counts. GitLab.com's free plan allows 100 API requests a minute per user: one request per 100 files keeps the page at roughly 5,000 files a minute, where one request per file managed about 100. Older self-managed servers without GraphQL `blobs` are read one file per request. The page notes the free-plan limit when GitLab.com is picked and while it scans.
+
+### Changed
+- **One step, with options built in.** The web app and the standalone page open on *Connect* (platform, sign in) and *Calculate Fusion credits*. Pricing and models, scan settings and repository rules are folded into one *Options* panel, closed by default. A connection's name and server address are folded too, and open by themselves when a platform needs an address (Bitbucket Data Center). Shorter intro text.
+- **Light theme by default** in the web app, the standalone page and the HTML report; a theme someone picked is kept.
+- **Rate limits are waited out, not failed:** after a 429, every request to that platform pauses until the limit resets (GitLab's RateLimit-Reset, Retry-After, or up to a minute), instead of retrying within seconds.
+
+### Changed
+- **Bitbucket Data Center**, checked end to end against a stand-in server that answers like Bitbucket (`bench/mock-bitbucket-server.js`, real git repositories), through both engines:
+  - **Dependencies were counted as code by the API engine:** Bitbucket's archives have no top folder, and the reader stripped one, so `node_modules/…` escaped the exclusions. Archives are now requested with a prefix.
+  - **An empty repository failed the git engine;** Bitbucket's "204 No Content" for its default branch now marks it empty.
+  - **Personal repositories (`~USER` projects) are included** in *Everything this token can see*.
+  - `node bench/dry-run-bitbucket-server.mjs` runs the same dry run anywhere, and [docs/TESTING-BITBUCKET-DATA-CENTER.md](docs/TESTING-BITBUCKET-DATA-CENTER.md) has the steps for a real server (a free trial one included).
+- **Each connection shows the access its token needs**, under the platform picker in the web app and the standalone page: every permission, what it is used for, which ones are optional, and that everything is read-only (`src/providers/access.js`, also in the README).
+- **Azure DevOps** needs one permission less in the standalone page: its sign-in check lists the named organization's repositories (Code read) instead of its projects.
+- **Bitbucket Cloud**:
+  - an Atlassian API token works without the account email (sent as a Bearer token);
+  - a token without `read:workspace` scans your own workspace instead of failing, and says how to reach others;
+  - git clones with an API token use its own user name (`x-bitbucket-api-token-auth`), however it was entered;
+  - the signed-in account is shown for access tokens that have one.
+  - Verified with real tokens: both engines measure the same repositories and lines, with and without `read:workspace`.
+- **Connections are named after what they connect to:** `github.com`, `gitlab.com`, `dev.azure.com`, `bitbucket.org`, or a self-hosted server's host (`-2`, `-3` keep names unique), in the web app, the standalone page and the setup wizard, instead of `connection-1`. The name follows the connection's platform and address until you type your own.
+
+### Fixed
+- The standalone page's live estimate no longer shows a stray "null".
+- **GitLab archives no longer fail with "HTTP 406 Not Acceptable"** in the command line and the web app. GitLab refuses an archive request carrying `Sec-Fetch-Mode: cors` as hotlinking, and Node's built-in fetch always sends that header. Archives are now downloaded with Node's plain https client (`src/nodefetch.js`), which honours `HTTPS_PROXY` and `NO_PROXY`. Verified on a GitLab.com group: 11 of 11 projects measured, where every one failed before. Browsers send that header on every request, so the standalone page reads GitLab files one by one instead (see Added).
+- **Azure DevOps sign-in explains a token limited to one organization.** Such a token cannot list organizations through Microsoft's profile service. Its refusal reaches a web page without CORS headers, so the standalone page used to report "could not reach app.vssps.visualstudio.com" and blame CORS. The page now says to type the organization's name, which it then signs in with, and the app and CLI say the same instead of a bare 401.
+- **No personal name left from older settings.** A connection still called `cxsmtp-git` (the default before 1.4.2), in the standalone page's browser storage or a configuration file, is renamed `github.com` when the settings load, unless a connection already has that name. A token saved under the old name is still used, so nobody has to sign in again.
+
 ## [1.4.2] - 2026-11-12
 
 ### Changed
@@ -247,7 +282,8 @@ First release.
 - **Checkmarx One:** a scan was started but did not complete; see 1.3.0.
 - **Performance:** not benchmarked at scale; see 1.1.0.
 
-[Unreleased]: https://github.com/cxsmtp/cloc-fusion/compare/v1.4.2...HEAD
+[Unreleased]: https://github.com/cxsmtp/cloc-fusion/compare/v1.4.3...HEAD
+[1.4.3]: https://github.com/cxsmtp/cloc-fusion/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/cxsmtp/cloc-fusion/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/cxsmtp/cloc-fusion/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/cxsmtp/cloc-fusion/compare/v1.3.2...v1.4.0

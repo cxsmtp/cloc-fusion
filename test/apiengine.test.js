@@ -137,3 +137,41 @@ test('every organization includes personal repositories too, once each; includeP
   cfg.connections[0].includePersonal = false;
   assert.equal((await scan(cfg, { workDir: work })).counts.discovered, 6);
 });
+
+test('archive downloads skip fetch, whose Sec-Fetch-Mode header GitLab refuses as hotlinking (406)', async (t) => {
+  const { nodeFetch, bypassesProxy, proxyFor } = await import('../src/nodefetch.js');
+  const http = await import('node:http');
+  // Answers like GitLab's archive endpoint: 406 to any request carrying Sec-Fetch-Mode: cors.
+  const seen = [];
+  const srv = http.createServer((req, res) => {
+    seen.push(req.headers);
+    if (req.headers['sec-fetch-mode'] === 'cors') return res.writeHead(406).end('406 Not Acceptable');
+    res.writeHead(200, { 'content-type': 'application/gzip' }).end('archive-bytes');
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  t.after(() => srv.close());
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const api = new ApiClient({ name: 'GitLab', baseUrl: base, headers: { Authorization: 'Bearer T' }, retries: 0 });
+  await assert.rejects(api.download('/archive.tar.gz'), /406/, 'plain fetch is refused');
+  api.downloadFetch = nodeFetch;
+  const res = await api.download('/archive.tar.gz');
+  assert.equal(await res.text(), 'archive-bytes');
+  const last = seen.at(-1);
+  assert.equal(last['sec-fetch-mode'], undefined);
+  assert.equal(last.authorization, 'Bearer T');
+  assert.equal(last.accept, '*/*');
+  // NO_PROXY: exact names, domain suffixes, wildcards and IPv4 ranges.
+  const np = 'localhost,.corp.test,*.svc.local,10.0.0.0/8,git.acme.test';
+  for (const h of ['localhost', 'a.corp.test', 'corp.test', 'x.svc.local', '10.1.2.3', 'git.acme.test']) assert.ok(bypassesProxy(h, np), h);
+  for (const h of ['gitlab.com', 'notcorp.test', '11.0.0.1', 'git.acme.test.evil']) assert.ok(!bypassesProxy(h, np), h);
+  assert.equal(proxyFor('https://gitlab.com/x', { HTTPS_PROXY: 'http://proxy:3128', NO_PROXY: np }).host, 'proxy:3128');
+  assert.equal(proxyFor('https://a.corp.test/x', { HTTPS_PROXY: 'http://proxy:3128', NO_PROXY: np }), null);
+  assert.equal(proxyFor('https://gitlab.com/x', {}), null);
+});
+
+test('Azure DevOps: a token limited to one organization gets a clear message, not a bare 401', async () => {
+  const { providerOf } = await import('../src/providers/index.js');
+  const az = providerOf('azure');
+  const api = new ApiClient({ name: 'Azure DevOps', baseUrl: 'https://dev.azure.com', trustedOrigins: ['https://app.vssps.visualstudio.com'], retries: 0, fetchImpl: async () => new Response('', { status: 401 }) });
+  await assert.rejects(az.listOrgs(api, { provider: 'azure' }), /limited to one organization.*type the organization name/);
+});

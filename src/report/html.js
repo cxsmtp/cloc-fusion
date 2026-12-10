@@ -121,14 +121,14 @@ export function toHtml(report) {
   const version = esc(report.version || VERSION);
 
   return `<!doctype html>
-<html lang="en" data-theme="dark" data-accent="indigo">
+<html lang="en" data-theme="light" data-accent="indigo">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <meta name="generator" content="cloc-fusion ${version}">
 <title>Fusion Readiness Report</title>
-<script>try{var d=document.documentElement,t=localStorage.getItem('cf-theme'),a=localStorage.getItem('cf-accent');if(t==='auto')d.removeAttribute('data-theme');else if(t==='light')d.setAttribute('data-theme','light');if(/^(indigo|cyan|emerald|violet|amber)$/.test(a||''))d.setAttribute('data-accent',a)}catch(e){}</script>
+<script>try{var d=document.documentElement,t=localStorage.getItem('cf-theme'),a=localStorage.getItem('cf-accent');if(t==='auto')d.removeAttribute('data-theme');else if(t==='dark')d.setAttribute('data-theme','dark');if(/^(indigo|cyan|emerald|violet|amber)$/.test(a||''))d.setAttribute('data-accent',a)}catch(e){}</script>
 <style>
 ${THEME_CSS}
 ${TUNE_CSS}
@@ -422,7 +422,7 @@ function all$(sel){return Array.prototype.slice.call(D.querySelectorAll(sel)||[]
 
 /* Look: theme and accent, remembered on this device */
 function setLook(name,v){if(name==='theme'){if(v==='auto')root.removeAttribute('data-theme');else root.setAttribute('data-theme',v);store.set('cf-theme',v)}else{root.setAttribute('data-accent',v);store.set('cf-accent',v)}}
-all$('.look input').forEach(function(i){var cur=i.name==='theme'?(store.get('cf-theme')||'dark'):(store.get('cf-accent')||'indigo');if(i.value===cur)i.checked=true;i.addEventListener('change',function(){setLook(i.name,i.value)})});
+all$('.look input').forEach(function(i){var cur=i.name==='theme'?(store.get('cf-theme')||'light'):(store.get('cf-accent')||'indigo');if(i.value===cur)i.checked=true;i.addEventListener('change',function(){setLook(i.name,i.value)})});
 
 /* Motion: count-ups, bars, the ring and sections ease in as they come into view */
 function countUp(el){var to=+el.getAttribute('data-to'),d=+el.getAttribute('data-digits')||0;if(still||!isFinite(to))return;var t0=null,dur=1500;function step(t){if(t0===null)t0=t;var p=Math.min(1,(t-t0)/dur),e=1-Math.pow(1-p,4);el.textContent=fmt(to*e,p<1?0:d);if(p<1)raf(step)}el.textContent='0';raf(step)}

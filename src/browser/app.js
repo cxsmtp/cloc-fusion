@@ -13,6 +13,9 @@ import { toCsv, toContributorsCsv } from '../report/csv.js';
 import { FREQUENCIES, suggestedScans } from '../fusion.js';
 import { UI_DEFAULTS } from '../ui/defaults.js';
 import { VERSION } from '../version.js';
+import { renameLegacyConnections, offerNewModels } from '../legacy.js';
+import { connectionName, isAutoName } from '../connname.js';
+import { ACCESS, READ_ONLY } from '../providers/access.js';
 
 const D = document;
 const $ = (s) => D.querySelector(s);
@@ -123,7 +126,7 @@ function startingSettings() {
   for (const c of base.connections) c.auth = { method: 'pat' };
   try {
     const saved = JSON.parse(store.get(STORE) || 'null');
-    if (saved && Array.isArray(saved.connections) && saved.fusion) return { ...base, ...saved };
+    if (saved && Array.isArray(saved.connections) && saved.fusion) return offerNewModels({ ...base, ...saved, connections: renameLegacyConnections(saved.connections) });
   } catch {}
   return base;
 }
@@ -182,9 +185,10 @@ async function signIn(conn, token, username) {
     try {
       who = await provider.whoami(api, conn);
     } catch (err) {
-      // Azure DevOps' profile service may refuse a web page: listing one organization's projects proves the token too.
+      // Azure DevOps' profile service may refuse a web page: listing one organization's repositories proves the token
+      // too, with only Code (Read).
       if (conn.provider !== 'azure' || !Array.isArray(conn.orgs) || !conn.orgs[0] || conn.orgs[0] === '@me') throw err;
-      await api.get(`/${encodeURIComponent(conn.orgs[0])}/_apis/projects?$top=1&api-version=7.1`);
+      await api.get(`/${encodeURIComponent(conn.orgs[0])}/_apis/git/repositories?api-version=7.1`);
       who = 'signed in';
     }
     sessions[name] = { provider, api, who };
@@ -199,7 +203,16 @@ async function signIn(conn, token, username) {
       .catch(() => {});
   } catch (err) {
     delete sessions[name];
-    status[name] = { state: 'bad', error: /could not reach/.test(err.message) ? `${err.message}. The platform may not allow sign-in from a page opened from disk (CORS); use the cloc-fusion app for it.` : err.message };
+    // Azure DevOps answers a token it refuses with no CORS headers, so the browser can only say it "could not reach" it.
+    const azureRefused = conn.provider === 'azure' && /could not reach app\.vssps|HTTP 40[13]/.test(err.message);
+    status[name] = {
+      state: 'bad',
+      error: azureRefused
+        ? 'Azure DevOps did not accept this token for your profile. It is probably limited to one organization: type that organization\'s name under Organizations, then sign in again (or create the token for "All accessible organizations", with Code read and User Profile read).'
+        : /could not reach/.test(err.message)
+          ? `${err.message}. The platform may not allow sign-in from a page opened from disk (CORS); use the cloc-fusion app for it.`
+          : err.message,
+    };
   }
   renderConnections();
   renderPlan();
@@ -254,18 +267,46 @@ function orgsEditor(conn, i) {
       : null,
   );
 }
+function accessBox(acc, readOnly) {
+  // What the connection's token must be allowed to do, by platform (src/providers/access.js).
+  if (!acc) return null;
+  return h(
+    'div',
+    { class: 'access' },
+    h('b', null, 'Access this token needs'),
+    h('ul', null, acc.items.map((it) => h('li', null, h('code', null, it.need), ` ${it.why}`, it.optional ? h('span', { class: 'opt' }, ` Optional: ${it.optional}.`) : null))),
+    ...acc.notes.map((n) => h('small', null, n)),
+    h('small', { class: 'ro' }, readOnly),
+  );
+}
+/** GitLab.com's free plan allows 100 API requests a minute per user; the page reads GitLab files 100 per request. */
+const isGitLabCom = (conn) => conn.provider === 'gitlab' && (!conn.apiUrl || /(^|\/\/|\.)gitlab\.com(\/|$)/i.test(conn.apiUrl));
+function gitlabFreeNote(conn) {
+  if (!isGitLabCom(conn)) return null;
+  return h(
+    'div',
+    { class: 'note gl-free' },
+    h(
+      'div',
+      null,
+      h('b', null, 'On the GitLab.com free plan? '),
+      'GitLab allows free accounts 100 requests a minute. The page reads 100 files per request, so it measures roughly 5,000 files a minute, and waits whenever GitLab asks it to slow down. Very large groups are quicker in the cloc-fusion app or command line, which download each repository in one go.',
+    ),
+  );
+}
+/** Whether a connection's server address must be typed: no default (Bitbucket Data Center), or already set. */
+const needsAddress = (conn) => conn.provider !== 'generic' && (Boolean(conn.apiUrl) || !providerOf(conn.provider)?.defaultApiUrl);
 function signInPanel(conn) {
   const p = providerOf(conn.provider);
   const url = tokenPageUrl(conn);
   const needsUser = conn.provider === 'bitbucket';
-  const user = h('input', { type: 'text', placeholder: 'Atlassian email (for an API token); empty for an access token', autocomplete: 'off', value: conn.auth?.username || '' });
+  const user = h('input', { type: 'text', placeholder: 'Atlassian email (optional)', autocomplete: 'off', value: conn.auth?.username || '' });
   const tok = h('input', { type: 'password', placeholder: 'Paste the token', autocomplete: 'off', spellcheck: 'false', onkeydown: (e) => e.key === 'Enter' && signIn(conn, tok.value, user.value) });
-  const scopes = { github: 'repo and read:org', gitlab: 'read_api and read_repository', azure: 'Code (Read)', bitbucket: 'read:repository, read:workspace, read:user', 'bitbucket-server': 'Project read and Repository read' }[conn.provider];
   return h(
     'div',
     { class: 'method' },
     h('h4', null, `Sign in to ${p.label.replace(/ \(.*/, '')}`),
-    h('p', null, `Create a token with ${scopes}, then paste it here. It stays in this page's memory only: nothing is saved, and it is gone when you close the page.`),
+    h('p', null, 'Create a token with the access listed above, then paste it here. It stays in this page’s memory only: nothing is saved, and it is gone when you close the page.'),
     h('div', { class: 'row' }, url ? h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener noreferrer' }, icon('ext'), 'Create a token') : null),
     needsUser ? user : null,
     tok,
@@ -301,21 +342,17 @@ const renderConnections = guarded(function renderConnections() {
           ? h(
               'div',
               { class: 'editor' },
-              h(
-                'div',
-                { class: 'grid' },
-                field('Name', h('input', { type: 'text', value: conn.name, onchange: (e) => {
-                  const v = e.target.value.trim();
-                  if (!v || cfg.connections.some((c, j) => j !== i && c.name === v)) return toast('Pick a unique name', true);
-                  for (const m of [secrets, sessions, status]) if (m[conn.name]) (m[v] = m[conn.name]), delete m[conn.name];
-                  set(['connections', i, 'name'], v);
-                  renderConnections();
-                } })),
-                field('Platform', h('select', { onchange: (e) => (signOut(conn), set(['connections', i, 'provider'], e.target.value), set(['connections', i, 'apiUrl'], undefined), set(['connections', i, 'orgs'], []), renderConnections()) }, PLATFORMS.map((x) => h('option', { value: x.id, selected: x.id === conn.provider }, x.label)))),
-                field('API address', h('input', { type: 'url', value: conn.apiUrl || '', placeholder: p.defaultApiUrl || 'https://bitbucket.example.com', onchange: (e) => (signOut(conn), set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined), renderConnections()) }), p.apiUrlHint),
-              ),
+              h('div', { class: 'grid' }, field('Platform', h('select', { onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'provider'], e.target.value), set(['connections', i, 'apiUrl'], undefined), set(['connections', i, 'orgs'], []))), renderConnections()) }, PLATFORMS.map((x) => h('option', { value: x.id, selected: x.id === conn.provider }, x.label)))), needsAddress(conn) ? field('API address', h('input', { type: 'url', value: conn.apiUrl || '', placeholder: p.defaultApiUrl || 'https://bitbucket.example.com', onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined))), renderConnections()) }), p.apiUrlHint) : null),
+              accessBox(ACCESS[conn.provider], READ_ONLY),
+              gitlabFreeNote(conn),
               orgsEditor(conn, i),
               signInPanel(conn),
+              h('details', { class: 'more', style: 'margin-top:10px' }, h('summary', null, needsAddress(conn) ? 'Name' : 'Name and server address (GitHub Enterprise, self-managed GitLab, Azure DevOps Server)'), h('div', { class: 'grid', style: 'margin-top:12px' }, field('Name', h('input', { type: 'text', value: conn.name, onchange: (e) => {
+                  const v = e.target.value.trim();
+                  if (!v || cfg.connections.some((c, j) => j !== i && c.name === v)) return toast('Pick a unique name', true);
+                  renameConnection(i, v);
+                  renderConnections();
+                } })), needsAddress(conn) ? null : field('API address', h('input', { type: 'url', value: conn.apiUrl || '', placeholder: p.defaultApiUrl || 'https://bitbucket.example.com', onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined))), renderConnections()) }), p.apiUrlHint))),
             )
           : null,
       );
@@ -325,9 +362,7 @@ const renderConnections = guarded(function renderConnections() {
       {
         type: 'button',
         onclick: () => {
-          let n = cfg.connections.length + 1;
-          while (cfg.connections.some((c) => c.name === `connection-${n}`)) n++;
-          cfg.connections.push({ name: `connection-${n}`, provider: 'github', auth: { method: 'pat' }, orgs: [] });
+          cfg.connections.push({ name: connectionName({ provider: 'github' }, providerOf('github').defaultApiUrl, cfg.connections.map((c) => c.name)), provider: 'github', auth: { method: 'pat' }, orgs: [] });
           open[cfg.connections.length - 1] = true;
           save();
           renderConnections();
@@ -394,6 +429,20 @@ function freqGrid({ f, frequencies, suggestedOf, reposOf, modelOptions, changed,
       ),
     ),
   );
+}
+/** Renames a connection, carrying its token, sign-in and status over. */
+function renameConnection(i, name) {
+  const old = cfg.connections[i].name;
+  for (const m of [secrets, sessions, status]) if (m[old]) (m[name] = m[old]), delete m[old];
+  set(['connections', i, 'name'], name);
+}
+/** Changes a connection's platform or address; a name given automatically follows the new site. */
+function siteChange(i, change) {
+  const before = cfg.connections[i];
+  const auto = isAutoName(before.name, before, providerOf(before.provider)?.defaultApiUrl);
+  change();
+  const conn = cfg.connections[i];
+  if (auto) renameConnection(i, connectionName(conn, providerOf(conn.provider)?.defaultApiUrl, cfg.connections.filter((_, j) => j !== i).map((c) => c.name)));
 }
 const renderPricing = guarded(function renderPricing() {
   const f = cfg.fusion;
@@ -613,6 +662,7 @@ function renderProgress() {
       h('div', { class: 'row', style: 'justify-content:space-between;margin:10px 0 8px' }, h('div', { class: 'big-figure', style: 'font-size:30px' }, `${pct}%`), h('div', { class: 'unit' }, `${fmt(job.done)} / ${fmt(job.total)} repositories`)),
       h('div', { class: 'bar' }, h('span', { style: `width:${pct}%` })),
       job.running ? h('div', { class: 'unit', style: 'margin-top:8px' }, h('span', { class: 'spin' }), ` ${job.current || 'measuring…'}`) : null,
+      job.running && cfg.connections.some(isGitLabCom) ? h('div', { class: 'unit', style: 'margin-top:6px' }, 'GitLab.com free plans allow 100 requests a minute: if GitLab asks the page to slow down, it waits and carries on.') : null,
       !job.running && problems.length ? h('div', { class: 'warn-box' }, `${problems.length} problem${problems.length === 1 ? '' : 's'} while listing or measuring:`, h('ul', null, problems.slice(0, 5).map((l) => h('li', null, l.replace(/^\s*✗\s*/, ''))))) : null,
       h('details', { class: 'more', style: 'margin-top:10px', open: job.running }, h('summary', null, 'Activity'), h('div', { class: 'log', id: 'log' }, job.log.join('\n'))),
     ].filter(Boolean),
@@ -634,7 +684,7 @@ function renderEstimate() {
     h('div', { class: 'big-figure', style: 'margin:10px 0 4px' }, known ? fmt(r.credits.total, r.credits.total < 100 ? 1 : 0) : fmt(r.totals.unitScans)),
     h('div', { class: 'unit' }, known ? `Fusion credits · ${r.settings.fusion.periodMonths} months · ${fmt(r.credits.bundles)} bundle${r.credits.bundles === 1 ? '' : 's'}` : '10K-unit Fusion scans (set credits per 10K LOC)'),
     h('div', { class: 'tiles', style: 'margin-top:14px' }, h('div', { class: 'tile' }, h('span', null, 'Repositories'), h('b', null, fmt(r.counts.measured))), h('div', { class: 'tile' }, h('span', null, 'Lines of code'), h('b', null, fmt(r.totals.lines))), h('div', { class: 'tile' }, h('span', null, 'Fusion scans'), h('b', null, fmt(r.totals.scans))), h('div', { class: 'tile' }, h('span', null, 'Commits'), h('b', null, fmt(r.totals.commits))), h('div', { class: 'tile', style: 'grid-column:1/-1', title: 'Unique across repositories, bots excluded' }, h('span', null, 'Contributing developers · last 90 days'), h('b', null, fmt(r.developers?.total)))),
-    r.estimatedRepos ? h('div', { class: 'warn-box' }, `Lines of code for ${fmt(r.estimatedRepos)} repositor${r.estimatedRepos === 1 ? 'y are' : 'ies are'} estimated from GitHub's language statistics, because GitHub does not let a page opened from disk download its archives. For exact counts, run the cloc-fusion app on those repositories.`) : null,
+    r.estimatedRepos ? h('div', { class: 'warn-box' }, `Lines of code for ${fmt(r.estimatedRepos)} repositor${r.estimatedRepos === 1 ? 'y are' : 'ies are'} estimated from GitHub's language statistics, because GitHub does not let a page opened from disk download its archives. For exact counts, run the cloc-fusion app on those repositories.`) : '', // replaceChildren would print null
     h(
       'div',
       { class: 'row', style: 'margin-top:14px' },
@@ -707,13 +757,14 @@ async function importSettings(file) {
 
 // ---------- start ----------
 function setTheme(t) {
-  if (t === 'light') D.documentElement.setAttribute('data-theme', 'light');
-  else D.documentElement.setAttribute('data-theme', 'dark');
+  if (t === 'dark') D.documentElement.setAttribute('data-theme', 'dark');
+  else D.documentElement.setAttribute('data-theme', 'light');
   store.set('cf-theme', t);
 }
 export function start() {
   $('#version').textContent = `v${VERSION}`;
-  setTheme(store.get('cf-theme') === 'light' ? 'light' : 'dark');
+  // Light unless this browser chose dark.
+  setTheme(store.get('cf-theme') === 'dark' ? 'dark' : 'light');
   $('#theme').addEventListener('click', () => setTheme(D.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light'));
   $('#export').addEventListener('click', exportSettings);
   $('#import').addEventListener('click', () => $('#import-file').click());

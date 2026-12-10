@@ -20,6 +20,8 @@ import { saveToken } from '../credentials.js';
 import { hasTool, tokenPageUrl, deviceFlowOf, deviceFlow, cliBrowserLogin } from '../auth.js';
 import { suggestedScans, FREQUENCIES, CRITICALITIES } from '../fusion.js';
 import { UI_DEFAULTS } from './defaults.js';
+import { offerNewModels } from '../legacy.js';
+import { ACCESS, READ_ONLY } from '../providers/access.js';
 import { uiPage } from './page.js';
 
 const MAX_BODY = 1024 * 1024;
@@ -77,7 +79,8 @@ export async function startUi({ configFile, outDir, port = 4747, open = true, lo
   let config;
   let configExists = existsSync(configFile);
   try {
-    config = configExists ? await loadConfig(configFile) : normalizeConfig(structuredClone(UI_DEFAULTS));
+    // Saved settings get default models added since they were saved, once (src/legacy.js).
+    config = configExists ? offerNewModels(await loadConfig(configFile)) : normalizeConfig(structuredClone(UI_DEFAULTS));
   } catch (err) {
     log(`Could not read ${configFile} (${err.message}); starting from the default settings.`);
     config = normalizeConfig(structuredClone(UI_DEFAULTS));
@@ -107,7 +110,7 @@ export async function startUi({ configFile, outDir, port = 4747, open = true, lo
     tokenUrl: tokenPageUrl(conn),
   });
 
-  const providersMeta = PROVIDERS.map((p) => ({ id: p.id, label: p.label, defaultApiUrl: p.defaultApiUrl, apiUrlHint: p.apiUrlHint, orgNoun: p.orgNoun, authMethods: p.authMethods.map((m) => ({ id: m.id, label: m.label, needsUsername: m.needsUsername || null, help: m.help, browser: Boolean(m.tokenCommand) })) }));
+  const providersMeta = PROVIDERS.map((p) => ({ id: p.id, access: ACCESS[p.id] || null, label: p.label, defaultApiUrl: p.defaultApiUrl, apiUrlHint: p.apiUrlHint, orgNoun: p.orgNoun, authMethods: p.authMethods.map((m) => ({ id: m.id, label: m.label, needsUsername: m.needsUsername || null, help: m.help, browser: Boolean(m.tokenCommand) })) }));
 
   const state = () => ({
     version: VERSION,
@@ -118,6 +121,7 @@ export async function startUi({ configFile, outDir, port = 4747, open = true, lo
     tools,
     config: maskConfig(config),
     providers: providersMeta,
+    readOnly: READ_ONLY,
     frequencies: FREQUENCIES.map((f) => ({ id: f.id, short: f.short, label: f.label, suggested: suggestedScans(f.id, config.fusion.periodMonths) })),
     criticalities: CRITICALITIES,
     signIn: Object.fromEntries(config.connections.map((c) => [c.name, signInOptions(c)])),

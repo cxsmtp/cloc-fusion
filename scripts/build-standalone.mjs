@@ -26,7 +26,7 @@ js = js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
 const connect = process.env.STANDALONE_ALLOW_HTTP ? 'connect-src https: http:' : 'connect-src https:';
 const CSP = ["default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", 'font-src data:', 'img-src data:', connect, "base-uri 'none'", "form-action 'none'"].join('; ');
 const page = `<!doctype html>
-<html lang="en" data-theme="dark" data-accent="indigo">
+<html lang="en" data-theme="light" data-accent="indigo">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -55,14 +55,15 @@ const page = `<!doctype html>
 <div>
 <section class="glass hero">
 <div class="eyebrow">Fusion planner · runs in this browser</div>
-<h1>Size every repository for <span class="grad">Fusion</span>, from one file</h1>
-<p>Sign in to your Git platforms, check the pricing, and run the scan. Every repository is counted and priced right here, in this page: nothing to install, nothing hosted, and nothing leaves your computer except the calls to your own Git platforms.</p>
-<div class="note"><span><b>Tokens stay in this page's memory</b> and are gone when you close it. Settings (never tokens) are remembered in this browser. GitHub may not allow archive downloads from a page opened from disk; its lines of code are then estimated from GitHub's language statistics and marked as such. For exact counts there, use the cloc-fusion app.</span></div>
+<h1>How many <span class="grad">Fusion</span> credits do you need?</h1>
+<p>Connect your Git platform, then press <b>Calculate Fusion credits</b>. Everything is counted in this page; your token stays in its memory and nothing is installed or hosted.</p>
 </section>
-<section class="glass card"><div class="card-h"><span class="step">1</span><h2>Connections</h2></div><p class="lede">Sign in to every connection with a token before the scan. <b>Create a token</b> opens the platform's page with the right permissions ticked where it can.</p><div id="connections"></div></section>
-<section class="glass card"><div class="card-h"><span class="step">2</span><h2>Fusion pricing</h2></div><p class="lede">Credits = 10K units of code × Fusion scans × the model's credits per 10K LOC. After a scan, the estimate follows every change.</p><div id="pricing"></div></section>
-<section class="glass card"><div class="card-h"><span class="step">3</span><h2>Scan settings</h2></div><p class="lede">What counts as code, and how far back to look at commits.</p><div id="settings"></div></section>
-<section class="glass card"><div class="card-h"><span class="step">4</span><h2>Repository rules</h2></div><p class="lede">Raise the cadence of critical repositories, pin a model, or skip some. Patterns like <code>acme/payments-*</code> work.</p><div id="overrides"></div></section>
+<section class="glass card"><div class="card-h"><span class="step">1</span><h2>Connect</h2></div><p class="lede">Pick your platform and paste a token: <b>Create a token</b> opens the right page, and the access it needs is listed. Add more connections for more platforms.</p><div id="connections"></div></section>
+<details class="glass card options" id="options"><summary><span class="card-h"><span class="step">2</span><h2>Options <small>optional</small></h2></span><span class="lede">Fusion models and pricing, how often each repository is scanned, what counts as code, repository rules. The defaults suit most estates: open this only to change them.</span></summary>
+<h3 class="sub">Fusion pricing</h3><p class="lede">Credits = 10K units of code × Fusion scans × the model's credits per 10K LOC. The estimate follows every change.</p><div id="pricing"></div>
+<h3 class="sub">What counts</h3><p class="lede">What counts as code, and how far back to look at commits.</p><div id="settings"></div>
+<h3 class="sub">Repository rules</h3><p class="lede">Pin a model or a number of scans for some repositories, or skip them. Patterns like <code>acme/payments-*</code> work.</p><div id="overrides"></div>
+</details>
 </div>
 <aside class="side">
 <section class="glass plan" id="plan"></section>

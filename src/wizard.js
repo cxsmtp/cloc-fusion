@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { PROVIDERS } from './providers/index.js';
 import { DEFAULTS, loadConfig, saveConfig, resolveCredentials } from './config.js';
 import { saveToken } from './credentials.js';
+import { connectionName } from './connname.js';
 import { FREQUENCIES, suggestedScans } from './fusion.js';
 import { banner } from './term.js';
 
@@ -191,16 +192,8 @@ async function addConnection(p, existingNames) {
     }
   }
 
-  const host = (() => {
-    try {
-      return new URL(conn.apiUrl || provider.defaultApiUrl || conn.repos?.[0]).host.replace(/^api\./, '');
-    } catch {
-      return provider.id;
-    }
-  })();
-  let name = `${provider.id}-${host}`.replace(/[^\w.-]+/g, '-');
-  for (let i = 2; existingNames.has(name); i++) name = `${provider.id}-${host}-${i}`;
-  conn.name = await p.ask('A name for this connection', name);
+  // Named after what it connects to (github.com, gitlab.com, a server's host), unless typed otherwise.
+  conn.name = await p.ask('A name for this connection', connectionName(conn, provider.defaultApiUrl, [...existingNames]));
   if (pendingToken) await saveToken(conn.name, pendingToken);
 
   // Test, then pick organizations.
