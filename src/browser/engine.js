@@ -9,6 +9,7 @@ import { TarParser, stripTop, concatBytes } from '../tar.js';
 import { makeSelector, LocTally } from '../loc.js';
 import { statsFromCommits } from '../commits.js';
 import { languageByName } from '../languages.js';
+import { pool } from '../pool.js';
 
 const DAY = 86400000;
 /** Bytes of source per counted line, for the estimate (measured on real code: 45–55). */
@@ -157,6 +158,30 @@ export async function estimateFromLanguages(api, repo, { countCategories = ['cod
 }
 
 /**
+ * GitLab from a web page: its archive endpoint refuses every browser request (Sec-Fetch-Mode: cors,
+ * treated as hotlinking: HTTP 406), but its tree and raw-blob endpoints serve browsers. The tree
+ * is listed (keyset paging), and each file that counts is read, so the lines stay exact.
+ */
+export async function readGitLabTree(api, repo, { select, tally, maxFileBytes, signal, concurrency = 3, onProgress = () => {} }) {
+  const id = encodeURIComponent(repo.id);
+  const items = await api.paginate(`/projects/${id}/repository/tree?recursive=true&per_page=100&pagination=keyset&ref=${encodeURIComponent(repo.defaultBranch)}`);
+  const blobs = items.filter((it) => it.type === 'blob');
+  const wanted = blobs.map((it) => [it, select(it.path)]).filter(([, lang]) => lang);
+  let done = 0;
+  await pool(wanted, concurrency, async ([it, lang]) => {
+    if (signal?.aborted) return;
+    // GitLab.com limits these per minute: a refused read waits for the window (http.js) and tries again.
+    const res = await api.download(`/projects/${id}/repository/blobs/${encodeURIComponent(it.id)}/raw`, { retries: 6 });
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    // Too big to read whole: counted from its size, like a dense (minified) file.
+    if (bytes.length > maxFileBytes) tally.addBySize(lang, bytes.length);
+    else tally.add(lang, bytes);
+    onProgress(++done, wanted.length);
+  });
+  return blobs.length;
+}
+
+/**
  * Measure one repository from the page. `session` is { provider, api }; options as the API engine's.
  * Returns the same shape as the CLI engines, plus `locEstimated` when lines are an estimate.
  */
@@ -195,6 +220,11 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
   const onFile = (e, content) => tally.add(e.lang, content);
   let sum;
   let locEstimated = false;
+  if (provider.id === 'gitlab') {
+    onPhase('count');
+    treeFiles = await readGitLabTree(api, repo, { select, tally, maxFileBytes, signal });
+    return finish(tally.summary({ countCategories, locBasis }), false);
+  }
   try {
     if (session.archiveBlocked) throw new Error('could not reach the archive host');
     // A refused download fails the same way every time: one retry, not five.
@@ -212,7 +242,9 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
     sum = await estimateFromLanguages(api, repo, { countCategories });
     locEstimated = true;
   }
-  return {
+  return finish(sum, locEstimated);
+  function finish(sum, locEstimated) {
+    return {
     headSha: null,
     branch: repo.defaultBranch,
     commits: stats.commits,
@@ -227,5 +259,6 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
     engine: locEstimated ? 'estimate' : 'browser',
     locEstimated,
     ...sum,
-  };
+    };
+  }
 }

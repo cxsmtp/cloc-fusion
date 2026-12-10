@@ -122,6 +122,10 @@ td.n,th.n{text-align:right}
 .access{margin:14px 0 4px;padding:12px 14px;border-radius:12px;border:1px solid color-mix(in srgb,var(--ng-from) 30%,transparent);background:color-mix(in srgb,var(--ng-from) 6%,transparent);display:grid;gap:6px;font-size:13px}
 .access ul{margin:0;padding-left:18px;display:grid;gap:4px}.access code{font:600 12px var(--mono);padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--text) 8%,transparent)}
 .access .opt{color:var(--muted)}.access small{color:var(--muted);font-size:12px}.access .ro{color:var(--text);font-weight:600}
+details.options>summary{list-style:none;cursor:pointer;display:grid;gap:6px}details.options>summary::-webkit-details-marker{display:none}
+details.options>summary .card-h h2::after{content:"▸";margin-left:10px;font-size:14px;color:var(--muted);display:inline-block;transition:transform .2s}details.options[open]>summary .card-h h2::after{transform:rotate(90deg)}
+details.options h2 small{font:500 12px var(--font);color:var(--muted);margin-left:8px;letter-spacing:0;text-transform:none}details.options>summary .lede{margin:0}
+details.options h3.sub{margin:22px 0 4px;font-size:15px}details.options h3.sub:first-of-type{margin-top:18px;padding-top:16px;border-top:1px solid color-mix(in srgb,var(--text) 10%,transparent)}
 .fq-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 10px;margin:0 0 6px}.fq-head small{font-size:12px}.fq-head h3{margin:0;font-size:14px}.fq-head .sm{margin-left:auto}.fq-reset[hidden]{display:none}
 .fq-scroll{overflow-x:auto}.fq-table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:720px}
 .fq-table th,.fq-table td{padding:3px 3px;border:0;text-align:center;font-size:12px;white-space:nowrap}
@@ -506,6 +510,8 @@ function clientApp(boot) {
       ),
     );
   }
+  // A server address must be typed when the platform has no default (Bitbucket Data Center) or one is set.
+  const needsAddress = (conn) => conn.provider !== 'generic' && (Boolean(conn.apiUrl) || !providerOf(conn.provider).defaultApiUrl);
   function connectionCard(conn, i) {
     const p = providerOf(conn.provider);
     const st = status[conn.name];
@@ -534,7 +540,6 @@ function clientApp(boot) {
           h(
             'div',
             { class: 'grid' },
-            field('Name', text(['connections', i, 'name'], 'e.g. github-acme')),
             field(
               'Platform',
               h(
@@ -552,9 +557,7 @@ function clientApp(boot) {
                 S.providers.map((x) => h('option', { value: x.id, selected: x.id === conn.provider }, x.label)),
               ),
             ),
-            conn.provider === 'generic'
-              ? null
-              : field(
+            needsAddress(conn) ? field(
                   'API address',
                   h('input', {
                     type: 'text',
@@ -568,7 +571,7 @@ function clientApp(boot) {
                     },
                   }),
                   p.apiUrlHint,
-                ),
+                ) : null,
           ),
           accessBox(providerOf(conn.provider).access, S.readOnly),
           conn.provider === 'generic' ? field('Clone URLs', lines(['connections', i, 'repos'], 'https://git.example.com/team/repo.git — one per line')) : orgsEditor(conn, i),
@@ -576,8 +579,22 @@ function clientApp(boot) {
           h(
             'details',
             { class: 'more' },
-            h('summary', null, 'Advanced: which repositories'),
-            h('div', { class: 'grid', style: 'margin-top:12px' }, field('Only repositories matching', lines(['connections', i, 'include'], 'acme/payments-*')), field('Skip repositories matching', lines(['connections', i, 'exclude'], 'acme/sandbox-*'))),
+            h('summary', null, needsAddress(conn) ? 'Name, and which repositories' : 'Name, server address (GitHub Enterprise, self-managed GitLab, Azure DevOps Server), and which repositories'),
+            h('div', { class: 'grid', style: 'margin-top:12px' }, field('Name', text(['connections', i, 'name'], 'e.g. github-acme')), needsAddress(conn) || conn.provider === 'generic' ? null : field(
+                  'API address',
+                  h('input', {
+                    type: 'text',
+                    value: conn.apiUrl ?? '',
+                    placeholder: p.defaultApiUrl || 'https://…',
+                    onchange: (e) => {
+                      const auto = isAutoName(conn.name, conn);
+                      set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined);
+                      if (auto) set(['connections', i, 'name'], connectionName(cfg.connections[i], othersNames(i)));
+                      renderConnections();
+                    },
+                  }),
+                  p.apiUrlHint,
+                ), field('Only repositories matching', lines(['connections', i, 'include'], 'acme/payments-*')), field('Skip repositories matching', lines(['connections', i, 'exclude'], 'acme/sandbox-*'))),
           ),
         ),
       );
@@ -1018,10 +1035,10 @@ function clientApp(boot) {
   }
   function renderLook() {
     const pop = $('#look-pop');
-    let theme = 'dark';
+    let theme = 'light';
     let accent = 'indigo';
     try {
-      theme = localStorage.getItem('cf-theme') || 'dark';
+      theme = localStorage.getItem('cf-theme') || 'light';
       accent = localStorage.getItem('cf-accent') || 'indigo';
     } catch {}
     const themes = [['auto', 'Auto'], ['light', 'Daylight'], ['dark', 'Obsidian']];
@@ -1097,13 +1114,13 @@ function clientApp(boot) {
 
 export function uiPage({ key, version, nonce = '' }) {
   return `<!doctype html>
-<html lang="en" data-theme="dark" data-accent="indigo">
+<html lang="en" data-theme="light" data-accent="indigo">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>cloc-fusion · Fusion planner</title>
-<script${nonce ? ` nonce="${String(nonce).replace(/[^\w+/=]/g, '')}"` : ''}>try{var d=document.documentElement,t=localStorage.getItem('cf-theme'),a=localStorage.getItem('cf-accent');if(t==='auto')d.removeAttribute('data-theme');else if(t==='light')d.setAttribute('data-theme','light');if(/^(indigo|cyan|emerald|violet|amber)$/.test(a||''))d.setAttribute('data-accent',a)}catch(e){}</script>
+<script${nonce ? ` nonce="${String(nonce).replace(/[^\w+/=]/g, '')}"` : ''}>try{var d=document.documentElement,t=localStorage.getItem('cf-theme'),a=localStorage.getItem('cf-accent');if(t==='auto')d.removeAttribute('data-theme');else if(t==='dark')d.setAttribute('data-theme','dark');if(/^(indigo|cyan|emerald|violet|amber)$/.test(a||''))d.setAttribute('data-accent',a)}catch(e){}</script>
 <style>${NEXTGEN_CSS}${UI_CSS}</style>
 </head>
 <body>
@@ -1123,13 +1140,15 @@ export function uiPage({ key, version, nonce = '' }) {
 <div>
 <section class="glass hero">
 <div class="eyebrow">Fusion planner</div>
-<h1>Size every repository for <span class="grad">Fusion</span>, from one page</h1>
-<p>Sign in to your Git platforms, check the settings, and run the scan. cloc-fusion counts the code and the commits of every repository, gives each one its Fusion cadence, and works out the credits.</p>
+<h1>How many <span class="grad">Fusion</span> credits do you need?</h1>
+<p>Connect your Git platform, then press <b>Calculate Fusion credits</b>. cloc-fusion counts the code and commits of every repository and works out the credits.</p>
 </section>
-<section class="glass card"><div class="card-h"><span class="step">1</span><h2>Connections</h2></div><p class="lede">Every connection must be signed in before a scan. Sign in through your browser; tokens never go into the settings file.</p><div id="connections"></div></section>
-<section class="glass card"><div class="card-h"><span class="step">2</span><h2>Fusion pricing</h2></div><p class="lede">Credits = 10K units of code × Fusion scans × the model's credits per 10K LOC. The live estimate follows every change.</p><div id="pricing"></div></section>
-<section class="glass card"><div class="card-h"><span class="step">3</span><h2>Scan settings</h2></div><p class="lede">What counts as code, and how far back to look at commits.</p><div id="settings"></div></section>
-<section class="glass card"><div class="card-h"><span class="step">4</span><h2>Repository rules</h2></div><p class="lede">Raise the cadence of critical repositories, pin a model, or skip some. Patterns like <code>acme/payments-*</code> work.</p><div id="overrides"></div></section>
+<section class="glass card"><div class="card-h"><span class="step">1</span><h2>Connect</h2></div><p class="lede">Pick your platform and sign in: through your browser, or with a token (the access it needs is listed). Tokens never go into the settings file.</p><div id="connections"></div></section>
+<details class="glass card options" id="options"><summary><span class="card-h"><span class="step">2</span><h2>Options <small>optional</small></h2></span><span class="lede">Fusion models and pricing, how often each repository is scanned, what counts as code, repository rules. The defaults suit most estates: open this only to change them.</span></summary>
+<h3 class="sub">Fusion pricing</h3><p class="lede">Credits = 10K units of code × Fusion scans × the model's credits per 10K LOC. The estimate follows every change.</p><div id="pricing"></div>
+<h3 class="sub">What counts</h3><p class="lede">What counts as code, and how far back to look at commits.</p><div id="settings"></div>
+<h3 class="sub">Repository rules</h3><p class="lede">Pin a model or a number of scans for some repositories, or skip them. Patterns like <code>acme/payments-*</code> work.</p><div id="overrides"></div>
+</details>
 </div>
 <aside class="side">
 <section class="glass plan" id="plan"></section>

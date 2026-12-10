@@ -6,7 +6,10 @@ const RENAMED = { 'cxsmtp-git': 'github.com' };
 /** Renames legacy default connections in place, unless the new name is already taken. */
 // Fusion models added to the defaults after a release: offered once to saved settings that predate
 // them. Recorded in fusion.offered, so a model someone deletes is not added again.
-export const NEW_DEFAULT_MODELS = [{ id: 'gpt-6-astra', name: 'GPT-6 Astra', creditsPer10k: 18 }];
+export const NEW_DEFAULT_MODELS = [
+  { id: 'gpt-6-astra', name: 'GPT-6 Astra', creditsPer10k: 18 },
+  { id: 'mythos', name: 'Mythos', creditsPer10k: 10 },
+];
 
 /** Adds the newer default models to saved settings once; returns the same settings. */
 export function offerNewModels(cfg) {

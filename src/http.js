@@ -31,6 +31,11 @@ function retryDelay(res, attempt) {
     const wait = Number(res.headers.get('x-ratelimit-reset')) * 1000 - Date.now() + 1000;
     return wait <= 120000 ? Math.max(1000, wait) : null;
   }
+  // GitLab: RateLimit-Reset is when the window ends (epoch seconds).
+  const reset = Number(res.headers.get('ratelimit-reset'));
+  if (res.status === 429 && reset > 0) return Math.min(Math.max(1000, reset * 1000 - Date.now() + 1000), 120000);
+  // A rate limit with no hint (or headers a browser may not see): limits are per minute, so wait long enough.
+  if (res.status === 429) return Math.min(10000 * 2 ** attempt, 60000);
   return Math.min(1000 * 2 ** attempt, 30000);
 }
 
@@ -59,6 +64,8 @@ export class ApiClient {
     this.active = 0;
     this.queue = [];
     this.requests = 0;
+    // After a rate limit, every request through this client waits until then, not just the one refused.
+    this.pauseUntil = 0;
   }
 
   url(path) {
@@ -103,6 +110,7 @@ export class ApiClient {
           for (let hops = 0; ; hops++) {
             const auth = this.trusted.has(originOf(target));
             this.requests++;
+            if (this.pauseUntil > Date.now()) await sleep(this.pauseUntil - Date.now());
             res = await (accept === '*/*' && this.downloadFetch ? this.downloadFetch : this.fetch)(target, {
               method,
               headers: { Accept: 'application/json', ...(IN_BROWSER ? {} : { 'User-Agent': 'cloc-fusion' }), ...(auth ? own : {}), ...(auth ? headers : {}), ...(accept ? { Accept: accept } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
@@ -129,6 +137,7 @@ export class ApiClient {
         if (res.ok || allow.includes(res.status)) return res;
         const retryable = res.status === 429 || res.status >= 500 || (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0');
         const delay = retryable && attempt < retries ? retryDelay(res, attempt) : null;
+        if (delay !== null && res.status === 429) this.pauseUntil = Math.max(this.pauseUntil, Date.now() + delay);
         if (delay !== null) {
           await res.body?.cancel().catch(() => {});
           await sleep(delay);

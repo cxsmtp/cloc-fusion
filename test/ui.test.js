@@ -177,7 +177,7 @@ test('the HTML report recomputes credits in the page exactly as the engine does'
   const pageTotal = els['tune-kpis'].innerHTML.match(/<b>([\d,.]+)<\/b>/)[1];
 
   const engine = reprice(report, {
-    fusion: { ...cfg.fusion, periodMonths: 18, byFrequency: { 'more-5-week': { model: 'model-2' } }, byCriticality: { 5: { scans: 52, model: 'model-2' } } },
+    fusion: { ...cfg.fusion, defaultModel: 'model-1', periodMonths: 18, byFrequency: { 'more-5-week': { model: 'model-2' } }, byCriticality: { 5: { scans: 52, model: 'model-2' } } },
     totals: { extraPercent: 10, bundleCredits: 5000 },
     overrides: { 'o0/r0': { criticality: 5 }, 'o1/r1': { model: 'model-1' }, 'o2/r2': { scans: 3 } },
   });
@@ -241,14 +241,18 @@ test('connections are named after what they connect to; an automatic name follow
 test('new default Fusion models reach saved settings once, and stay deleted when deleted', async () => {
   const { offerNewModels } = await import('../src/legacy.js');
   assert.ok(UI_DEFAULTS.fusion.models.some((m) => m.name === 'GPT-6 Astra' && m.creditsPer10k === 18));
+  assert.ok(UI_DEFAULTS.fusion.models.some((m) => m.name === 'Mythos' && m.creditsPer10k === 10));
+  // Opus 5.5 stays the default model.
+  assert.equal(UI_DEFAULTS.fusion.models.find((m) => m.id === UI_DEFAULTS.fusion.defaultModel).name, 'Opus 5.5');
   const saved = { fusion: { models: [{ id: 'model-1', name: 'haiku', creditsPer10k: 1.5 }] } };
   offerNewModels(saved);
-  assert.deepEqual(saved.fusion.models.map((m) => [m.name, m.creditsPer10k]), [['haiku', 1.5], ['GPT-6 Astra', 18]]);
-  saved.fusion.models.pop(); // the customer removes it
+  assert.deepEqual(saved.fusion.models.map((m) => [m.name, m.creditsPer10k]), [['haiku', 1.5], ['GPT-6 Astra', 18], ['Mythos', 10]]);
+  saved.fusion.models.splice(1); // the customer removes both
   offerNewModels(saved);
   assert.equal(saved.fusion.models.length, 1, 'not added again');
   // A model already there under the same name is not duplicated.
   const own = { fusion: { models: [{ id: 'x', name: 'gpt-6 astra', creditsPer10k: 20 }] } };
   offerNewModels(own);
-  assert.equal(own.fusion.models.length, 1);
+  assert.equal(own.fusion.models.filter((m) => /gpt-6 astra/i.test(m.name)).length, 1);
+  assert.equal(own.fusion.models.find((m) => /gpt-6 astra/i.test(m.name)).creditsPer10k, 20, 'their own rate is kept');
 });

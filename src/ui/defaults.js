@@ -27,14 +27,19 @@ export const UI_DEFAULTS = {
     "defaultScans": 1,
     "models": [
       {
+        "id": "model-2",
+        "name": "Opus 5.5",
+        "creditsPer10k": 2
+      },
+      {
         "id": "model-1",
-        "name": "haiku",
+        "name": "Haiku 5.5",
         "creditsPer10k": 1.5
       },
       {
-        "id": "model-2",
-        "name": "opus 4.7",
-        "creditsPer10k": 2.5
+        "id": "mythos",
+        "name": "Mythos",
+        "creditsPer10k": 10
       },
       {
         "id": "gpt-6-astra",
@@ -42,7 +47,8 @@ export const UI_DEFAULTS = {
         "creditsPer10k": 18
       }
     ],
-    "offered": ["gpt-6-astra"],
+    "defaultModel": "model-2",
+    "offered": ["gpt-6-astra", "mythos"],
     "byFrequency": {},
     "byCriticality": {}
   },

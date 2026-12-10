@@ -279,6 +279,8 @@ function accessBox(acc, readOnly) {
     h('small', { class: 'ro' }, readOnly),
   );
 }
+/** Whether a connection's server address must be typed: no default (Bitbucket Data Center), or already set. */
+const needsAddress = (conn) => conn.provider !== 'generic' && (Boolean(conn.apiUrl) || !providerOf(conn.provider)?.defaultApiUrl);
 function signInPanel(conn) {
   const p = providerOf(conn.provider);
   const url = tokenPageUrl(conn);
@@ -325,21 +327,16 @@ const renderConnections = guarded(function renderConnections() {
           ? h(
               'div',
               { class: 'editor' },
-              h(
-                'div',
-                { class: 'grid' },
-                field('Name', h('input', { type: 'text', value: conn.name, onchange: (e) => {
+              h('div', { class: 'grid' }, field('Platform', h('select', { onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'provider'], e.target.value), set(['connections', i, 'apiUrl'], undefined), set(['connections', i, 'orgs'], []))), renderConnections()) }, PLATFORMS.map((x) => h('option', { value: x.id, selected: x.id === conn.provider }, x.label)))), needsAddress(conn) ? field('API address', h('input', { type: 'url', value: conn.apiUrl || '', placeholder: p.defaultApiUrl || 'https://bitbucket.example.com', onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined))), renderConnections()) }), p.apiUrlHint) : null),
+              accessBox(ACCESS[conn.provider], READ_ONLY),
+              orgsEditor(conn, i),
+              signInPanel(conn),
+              h('details', { class: 'more', style: 'margin-top:10px' }, h('summary', null, needsAddress(conn) ? 'Name' : 'Name and server address (GitHub Enterprise, self-managed GitLab, Azure DevOps Server)'), h('div', { class: 'grid', style: 'margin-top:12px' }, field('Name', h('input', { type: 'text', value: conn.name, onchange: (e) => {
                   const v = e.target.value.trim();
                   if (!v || cfg.connections.some((c, j) => j !== i && c.name === v)) return toast('Pick a unique name', true);
                   renameConnection(i, v);
                   renderConnections();
-                } })),
-                field('Platform', h('select', { onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'provider'], e.target.value), set(['connections', i, 'apiUrl'], undefined), set(['connections', i, 'orgs'], []))), renderConnections()) }, PLATFORMS.map((x) => h('option', { value: x.id, selected: x.id === conn.provider }, x.label)))),
-                field('API address', h('input', { type: 'url', value: conn.apiUrl || '', placeholder: p.defaultApiUrl || 'https://bitbucket.example.com', onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined))), renderConnections()) }), p.apiUrlHint),
-              ),
-              accessBox(ACCESS[conn.provider], READ_ONLY),
-              orgsEditor(conn, i),
-              signInPanel(conn),
+                } })), needsAddress(conn) ? null : field('API address', h('input', { type: 'url', value: conn.apiUrl || '', placeholder: p.defaultApiUrl || 'https://bitbucket.example.com', onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined))), renderConnections()) }), p.apiUrlHint))),
             )
           : null,
       );
@@ -670,7 +667,7 @@ function renderEstimate() {
     h('div', { class: 'big-figure', style: 'margin:10px 0 4px' }, known ? fmt(r.credits.total, r.credits.total < 100 ? 1 : 0) : fmt(r.totals.unitScans)),
     h('div', { class: 'unit' }, known ? `Fusion credits · ${r.settings.fusion.periodMonths} months · ${fmt(r.credits.bundles)} bundle${r.credits.bundles === 1 ? '' : 's'}` : '10K-unit Fusion scans (set credits per 10K LOC)'),
     h('div', { class: 'tiles', style: 'margin-top:14px' }, h('div', { class: 'tile' }, h('span', null, 'Repositories'), h('b', null, fmt(r.counts.measured))), h('div', { class: 'tile' }, h('span', null, 'Lines of code'), h('b', null, fmt(r.totals.lines))), h('div', { class: 'tile' }, h('span', null, 'Fusion scans'), h('b', null, fmt(r.totals.scans))), h('div', { class: 'tile' }, h('span', null, 'Commits'), h('b', null, fmt(r.totals.commits))), h('div', { class: 'tile', style: 'grid-column:1/-1', title: 'Unique across repositories, bots excluded' }, h('span', null, 'Contributing developers · last 90 days'), h('b', null, fmt(r.developers?.total)))),
-    r.estimatedRepos ? h('div', { class: 'warn-box' }, `Lines of code for ${fmt(r.estimatedRepos)} repositor${r.estimatedRepos === 1 ? 'y are' : 'ies are'} estimated from GitHub's language statistics, because GitHub does not let a page opened from disk download its archives. For exact counts, run the cloc-fusion app on those repositories.`) : null,
+    r.estimatedRepos ? h('div', { class: 'warn-box' }, `Lines of code for ${fmt(r.estimatedRepos)} repositor${r.estimatedRepos === 1 ? 'y are' : 'ies are'} estimated from GitHub's language statistics, because GitHub does not let a page opened from disk download its archives. For exact counts, run the cloc-fusion app on those repositories.`) : '', // replaceChildren would print null
     h(
       'div',
       { class: 'row', style: 'margin-top:14px' },
@@ -743,13 +740,14 @@ async function importSettings(file) {
 
 // ---------- start ----------
 function setTheme(t) {
-  if (t === 'light') D.documentElement.setAttribute('data-theme', 'light');
-  else D.documentElement.setAttribute('data-theme', 'dark');
+  if (t === 'dark') D.documentElement.setAttribute('data-theme', 'dark');
+  else D.documentElement.setAttribute('data-theme', 'light');
   store.set('cf-theme', t);
 }
 export function start() {
   $('#version').textContent = `v${VERSION}`;
-  setTheme(store.get('cf-theme') === 'light' ? 'light' : 'dark');
+  // Light unless this browser chose dark.
+  setTheme(store.get('cf-theme') === 'dark' ? 'dark' : 'light');
   $('#theme').addEventListener('click', () => setTheme(D.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light'));
   $('#export').addEventListener('click', exportSettings);
   $('#import').addEventListener('click', () => $('#import-file').click());

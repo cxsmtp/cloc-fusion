@@ -116,7 +116,39 @@ test('browser engine: when GitHub refuses the archive, lines are estimated and m
   assert.equal(est.loc, 1000);
   assert.equal(est.mainLanguage, 'JavaScript');
   // Other platforms allow their archives: a failure there is an error, not an estimate.
-  await assert.rejects(measureRepo(repo, { session: { provider: providerOf('gitlab'), api }, conn: { provider: 'gitlab' } }), /could not reach/);
+  await assert.rejects(measureRepo(repo, { session: { provider: providerOf('bitbucket'), api }, conn: { provider: 'bitbucket' } }), /could not reach/);
+});
+
+test('browser engine: GitLab is read file by file (its archive endpoint refuses browsers), lines exact', async () => {
+  const provider = providerOf('gitlab');
+  const files = {
+    a1: ['src/app.js', 'const a = 1;\n// note\nconst b = 2;\n'],
+    a2: ['node_modules/x/index.js', 'var x = 1;\n'.repeat(40)],
+    a3: ['README.md', '# hi\n'],
+    a4: ['big.min.js', 'x'],
+  };
+  const fetched = [];
+  const api = {
+    paginate: async (path) => {
+      assert.match(path, /^\/projects\/42\/repository\/tree\?recursive=true&per_page=100&pagination=keyset&ref=main$/);
+      return [{ type: 'tree', path: 'src' }, ...Object.entries(files).map(([id, [path]]) => ({ type: 'blob', id, path }))];
+    },
+    download: async (path) => {
+      if (/archive/.test(path)) throw new Error('the archive must not be requested');
+      const id = path.match(/\/blobs\/(\w+)\/raw$/)[1];
+      fetched.push(files[id][0]);
+      return new Response(files[id][1]);
+    },
+    get: async () => null,
+  };
+  const session = { provider: { ...provider, commits: async () => ({ commits: [], lastCommitAt: null }) }, api };
+  const m = await measureRepo({ id: 42, fullName: 'acme/api', defaultBranch: 'main' }, { session, conn: { provider: 'gitlab' } });
+  assert.equal(m.engine, 'browser');
+  assert.equal(m.locEstimated, false);
+  assert.equal(m.loc, 2, 'code lines of src/app.js');
+  assert.equal(m.treeFiles, 4);
+  // Only files that count are read: no dependencies, no excluded minified files.
+  assert.deepEqual(fetched.sort(), ['README.md', 'src/app.js']);
 });
 
 test('cloc-fusion.html is built from this version and its script parses', () => {
