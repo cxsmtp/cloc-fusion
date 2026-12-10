@@ -10,6 +10,14 @@ All notable changes to cloc-fusion. The format follows [Keep a Changelog](https:
 - **GPT-6 Astra**, a third default Fusion model at 18 credits per 10K LOC. Settings saved before it existed (the standalone page's browser storage, the web app's configuration file) get it once, when they load; a model you delete stays deleted.
 
 ### Changed
+- **Each connection shows the access its token needs**, under the platform picker in the web app and the standalone page: every permission, what it is used for, which ones are optional, and that everything is read-only (`src/providers/access.js`, also in the README).
+- **Azure DevOps** needs one permission less in the standalone page: its sign-in check lists the named organization's repositories (Code read) instead of its projects.
+- **Bitbucket Cloud**:
+  - an Atlassian API token works without the account email (sent as a Bearer token);
+  - a token without `read:workspace` scans your own workspace instead of failing, and says how to reach others;
+  - git clones with an API token use its own user name (`x-bitbucket-api-token-auth`), however it was entered;
+  - the signed-in account is shown for access tokens that have one.
+  - Verified with real tokens: both engines measure the same repositories and lines, with and without `read:workspace`.
 - **Connections are named after what they connect to:** `github.com`, `gitlab.com`, `dev.azure.com`, `bitbucket.org`, or a self-hosted server's host (`-2`, `-3` keep names unique), in the web app, the standalone page and the setup wizard, instead of `connection-1`. The name follows the connection's platform and address until you type your own.
 
 ### Fixed

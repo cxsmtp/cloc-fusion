@@ -161,3 +161,30 @@ test('git-free engine paths: archive URLs and commit history per platform', asyn
   assert.equal(a.commits.length, 1003);
   assert.equal(a.commits.filter((c) => c.merge).length, 2, '"Merged PR" commits are merges');
 });
+
+test('every platform states the access its token needs, read-only', async () => {
+  const { ACCESS, READ_ONLY } = await import('../src/providers/access.js');
+  const { PROVIDERS } = await import('../src/providers/index.js');
+  for (const p of PROVIDERS) {
+    assert.ok(ACCESS[p.id]?.items?.length, `${p.id} has an access list`);
+    for (const it of ACCESS[p.id].items) assert.ok(it.need && it.why, `${p.id}: ${it.need}`);
+  }
+  assert.match(READ_ONLY, /never writes/);
+});
+
+test('Bitbucket: an API token without an email signs in as Bearer; without read:workspace, your own workspace is scanned', async () => {
+  const bb = providerOf('bitbucket');
+  const seen = [];
+  const api = withFetch(bb, { auth: { method: 'api-token' } }, { token: 'ATATT-x' }, fakeFetch({
+    'https://api.bitbucket.org/2.0/user': { body: { username: 'nehbha1', display_name: 'BB Singh' } },
+    'https://api.bitbucket.org/2.0/user/workspaces?pagelen=100': { status: 403, body: { error: { message: 'Your credentials lack one or more required privilege scopes.' } } },
+  }, seen));
+  assert.equal(await bb.whoami(api, { auth: { method: 'api-token' } }), 'nehbha1');
+  assert.equal(seen[0].headers.Authorization, 'Bearer ATATT-x');
+  const orgs = await bb.listOrgs(api);
+  assert.deepEqual(orgs.map((o) => o.id), ['nehbha1']);
+  assert.match(orgs[0].label, /read:workspace/);
+  // git clones with an Atlassian API token use its own user name, however the token was entered.
+  assert.equal(bb.gitAuthHeader({ auth: { method: 'access-token' } }, { token: 'ATATTabc' }), `Basic ${Buffer.from('x-bitbucket-api-token-auth:ATATTabc').toString('base64')}`);
+  assert.equal(bb.gitAuthHeader({ auth: { method: 'access-token' } }, { token: 'ATCTTabc' }), `Basic ${Buffer.from('x-token-auth:ATCTTabc').toString('base64')}`);
+});

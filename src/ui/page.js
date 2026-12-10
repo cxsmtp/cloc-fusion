@@ -119,6 +119,9 @@ th,td{padding:8px 10px;border-bottom:1px solid var(--ng-glass-line);text-align:l
 th{font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ng-head)}
 td input,td select{min-height:34px}
 td.n,th.n{text-align:right}
+.access{margin:14px 0 4px;padding:12px 14px;border-radius:12px;border:1px solid color-mix(in srgb,var(--ng-from) 30%,transparent);background:color-mix(in srgb,var(--ng-from) 6%,transparent);display:grid;gap:6px;font-size:13px}
+.access ul{margin:0;padding-left:18px;display:grid;gap:4px}.access code{font:600 12px var(--mono);padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--text) 8%,transparent)}
+.access .opt{color:var(--muted)}.access small{color:var(--muted);font-size:12px}.access .ro{color:var(--text);font-weight:600}
 .fq-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 10px;margin:0 0 6px}.fq-head small{font-size:12px}.fq-head h3{margin:0;font-size:14px}.fq-head .sm{margin-left:auto}.fq-reset[hidden]{display:none}
 .fq-scroll{overflow-x:auto}.fq-table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:720px}
 .fq-table th,.fq-table td{padding:3px 3px;border:0;text-align:center;font-size:12px;white-space:nowrap}
@@ -377,6 +380,18 @@ function clientApp(boot) {
         : null,
     );
   }
+  function accessBox(acc, readOnly) {
+    // What the connection's token must be allowed to do, by platform (src/providers/access.js).
+    if (!acc) return null;
+    return h(
+      'div',
+      { class: 'access' },
+      h('b', null, 'Access this token needs'),
+      h('ul', null, acc.items.map((it) => h('li', null, h('code', null, it.need), ` ${it.why}`, it.optional ? h('span', { class: 'opt' }, ` Optional: ${it.optional}.`) : null))),
+      ...acc.notes.map((n) => h('small', null, n)),
+      h('small', { class: 'ro' }, readOnly),
+    );
+  }
   function signInPanel(conn, i) {
     const saved = S.config.connections.find((c) => c.name === conn.name);
     const sameAsSaved = saved && saved.provider === conn.provider && (saved.apiUrl || '') === (conn.apiUrl || '') && String(saved.orgs?.[0] || '') === String(conn.orgs?.[0] || '');
@@ -555,6 +570,7 @@ function clientApp(boot) {
                   p.apiUrlHint,
                 ),
           ),
+          accessBox(providerOf(conn.provider).access, S.readOnly),
           conn.provider === 'generic' ? field('Clone URLs', lines(['connections', i, 'repos'], 'https://git.example.com/team/repo.git — one per line')) : orgsEditor(conn, i),
           signInPanel(conn, i),
           h(

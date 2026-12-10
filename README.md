@@ -132,12 +132,14 @@ You can change any of this:
 
 **In the terminal**, `cloc-fusion init` asks for the platform and sign-in method, explains where to create the token and which scopes it needs, tests it, and lists your organizations to choose from. You can pick several or `all`. Add as many connections as you need, for example github.com plus Enterprise Server plus Azure DevOps.
 
+Every connection shows the access its token needs, and what each permission is for, as soon as its platform is picked in the app or the page. All of it is read-only: cloc-fusion never writes, comments or changes anything.
+
 | Platform | Sign-in | Scopes |
 |---|---|---|
 | GitHub (.com, Enterprise Server) | Personal access token, or reuse `gh auth login` | `repo`, `read:org` (fine-grained: Metadata + Contents read) |
 | GitLab (.com, self-managed) | Personal, group or project access token | `read_api`, `read_repository` |
-| Azure DevOps (Services, Server) | Personal access token, or Microsoft Entra ID via `az login` | Code (Read), User Profile (Read) |
-| Bitbucket Cloud | Atlassian API token with scopes (email + token), or a workspace/project access token | `read:repository`, `read:workspace`, `read:user` |
+| Azure DevOps (Services, Server) | Personal access token, or Microsoft Entra ID via `az login` | Code (Read); User Profile (Read) to find your organizations (optional: a token for one organization works when the organization is named) |
+| Bitbucket Cloud | Atlassian API token with scopes (email optional), or a workspace/project access token | `read:repository`, `read:user`; `read:workspace` to list all your workspaces (optional: without it, your own workspace, others by name) |
 | Bitbucket Data Center | HTTP access token | Project read, Repository read |
 | Any other Git | None, username + token, or bearer token | Read access to the clone URLs |
 

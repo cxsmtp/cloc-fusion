@@ -15,6 +15,7 @@ import { UI_DEFAULTS } from '../ui/defaults.js';
 import { VERSION } from '../version.js';
 import { renameLegacyConnections, offerNewModels } from '../legacy.js';
 import { connectionName, isAutoName } from '../connname.js';
+import { ACCESS, READ_ONLY } from '../providers/access.js';
 
 const D = document;
 const $ = (s) => D.querySelector(s);
@@ -184,9 +185,10 @@ async function signIn(conn, token, username) {
     try {
       who = await provider.whoami(api, conn);
     } catch (err) {
-      // Azure DevOps' profile service may refuse a web page: listing one organization's projects proves the token too.
+      // Azure DevOps' profile service may refuse a web page: listing one organization's repositories proves the token
+      // too, with only Code (Read).
       if (conn.provider !== 'azure' || !Array.isArray(conn.orgs) || !conn.orgs[0] || conn.orgs[0] === '@me') throw err;
-      await api.get(`/${encodeURIComponent(conn.orgs[0])}/_apis/projects?$top=1&api-version=7.1`);
+      await api.get(`/${encodeURIComponent(conn.orgs[0])}/_apis/git/repositories?api-version=7.1`);
       who = 'signed in';
     }
     sessions[name] = { provider, api, who };
@@ -265,18 +267,29 @@ function orgsEditor(conn, i) {
       : null,
   );
 }
+function accessBox(acc, readOnly) {
+  // What the connection's token must be allowed to do, by platform (src/providers/access.js).
+  if (!acc) return null;
+  return h(
+    'div',
+    { class: 'access' },
+    h('b', null, 'Access this token needs'),
+    h('ul', null, acc.items.map((it) => h('li', null, h('code', null, it.need), ` ${it.why}`, it.optional ? h('span', { class: 'opt' }, ` Optional: ${it.optional}.`) : null))),
+    ...acc.notes.map((n) => h('small', null, n)),
+    h('small', { class: 'ro' }, readOnly),
+  );
+}
 function signInPanel(conn) {
   const p = providerOf(conn.provider);
   const url = tokenPageUrl(conn);
   const needsUser = conn.provider === 'bitbucket';
-  const user = h('input', { type: 'text', placeholder: 'Atlassian email (for an API token); empty for an access token', autocomplete: 'off', value: conn.auth?.username || '' });
+  const user = h('input', { type: 'text', placeholder: 'Atlassian email (optional)', autocomplete: 'off', value: conn.auth?.username || '' });
   const tok = h('input', { type: 'password', placeholder: 'Paste the token', autocomplete: 'off', spellcheck: 'false', onkeydown: (e) => e.key === 'Enter' && signIn(conn, tok.value, user.value) });
-  const scopes = { github: 'repo and read:org', gitlab: 'read_api and read_repository', azure: 'Code (Read)', bitbucket: 'read:repository, read:workspace, read:user', 'bitbucket-server': 'Project read and Repository read' }[conn.provider];
   return h(
     'div',
     { class: 'method' },
     h('h4', null, `Sign in to ${p.label.replace(/ \(.*/, '')}`),
-    h('p', null, `Create a token with ${scopes}, then paste it here. It stays in this page's memory only: nothing is saved, and it is gone when you close the page.`),
+    h('p', null, 'Create a token with the access listed above, then paste it here. It stays in this page’s memory only: nothing is saved, and it is gone when you close the page.'),
     h('div', { class: 'row' }, url ? h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener noreferrer' }, icon('ext'), 'Create a token') : null),
     needsUser ? user : null,
     tok,
@@ -324,6 +337,7 @@ const renderConnections = guarded(function renderConnections() {
                 field('Platform', h('select', { onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'provider'], e.target.value), set(['connections', i, 'apiUrl'], undefined), set(['connections', i, 'orgs'], []))), renderConnections()) }, PLATFORMS.map((x) => h('option', { value: x.id, selected: x.id === conn.provider }, x.label)))),
                 field('API address', h('input', { type: 'url', value: conn.apiUrl || '', placeholder: p.defaultApiUrl || 'https://bitbucket.example.com', onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined))), renderConnections()) }), p.apiUrlHint),
               ),
+              accessBox(ACCESS[conn.provider], READ_ONLY),
               orgsEditor(conn, i),
               signInPanel(conn),
             )
