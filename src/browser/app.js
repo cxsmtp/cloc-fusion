@@ -788,23 +788,25 @@ async function runScan(limit) {
     const ok = await measureOne(repo);
     if (ok && scan.results.get(keyOf(repo))?.locEstimated) job.estimated++;
     job.done++;
-    renderProgress();
+    renderSoon();
   });
-  // Self-correcting: what failed for a passing reason is tried again, one at a time, after a pause;
+  // Self-correcting: what failed for a passing reason is tried again after a pause, two at a time per connection;
   // an Azure DevOps archive that will not download is read file by file.
   for (const [round, wait] of [[1, 5], [2, 20]]) {
     const again = [...scan.failures.values()].filter((f) => f.diag.transient && !abort.signal.aborted).map((f) => f.repo);
     if (!again.length) break;
-    log(`Retrying ${again.length} repositor${again.length === 1 ? 'y' : 'ies'} one at a time in ${wait} s (round ${round} of 2)…`);
+    log(`Retrying ${again.length} repositor${again.length === 1 ? 'y' : 'ies'} in ${wait} s, two at a time per connection (round ${round} of 2)…`);
     job.current = `retrying in ${wait} s`;
     renderProgress();
     await new Promise((r) => setTimeout(r, wait * 1000));
-    for (const g of scan.gates.values()) Object.assign(g, { limit: 1, max: 1 });
-    for (const repo of again) {
-      if (abort.signal.aborted) break;
+    // Gently: two at a time per connection (one, if the platform pushes back again).
+    for (const g of scan.gates.values()) Object.assign(g, { limit: Math.min(2, g.max), max: Math.min(2, g.max) });
+    await pool(interleave(again), 16, async (repo) => {
+      if (abort.signal.aborted) return;
       job.current = `retrying ${repo.fullName}`;
+      renderSoon();
       await measureOne(repo, { method: 'auto' });
-    }
+    });
   }
   rebuildReport({ quiet: true });
   job.running = false;
@@ -963,6 +965,15 @@ function renderPlan() {
     ),
   );
 }
+/** Redraws the progress at most ten times a second: a large scan finishes many repositories a second. */
+let renderTimer = null;
+function renderSoon() {
+  renderTimer ??= setTimeout(() => {
+    renderTimer = null;
+    renderProgress();
+  }, 100);
+}
+
 function renderProgress() {
   const box = $('#progress');
   if (!job) return (box.hidden = true);

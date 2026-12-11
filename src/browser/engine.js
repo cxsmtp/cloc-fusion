@@ -465,13 +465,14 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
     }
   };
   // With `assumeFrequency` the history is not read (it could not be): the cadence is assumed.
-  let stats;
-  if (assumeFrequency) stats = { commits: null, authors: null, devs90: null, bots90: null, contributors90: undefined, weekly: [], lastCommitAt: null };
-  else {
-    const history = await step('history', () => provider.commits(api, repo, since, conn));
-    stats = statsFromCommits(history.commits, { now, sinceT: Date.parse(since), includeMerges });
-    stats.lastCommitAt ??= history.lastCommitAt ? new Date(history.lastCommitAt).toISOString() : null;
-  }
+  // The history and the lines are read at the same time: each waits mostly on the network.
+  const historyP = assumeFrequency
+    ? Promise.resolve({ commits: null, authors: null, devs90: null, bots90: null, contributors90: undefined, weekly: [], lastCommitAt: null })
+    : step('history', () => provider.commits(api, repo, since, conn)).then((history) => {
+        const s = statsFromCommits(history.commits, { now, sinceT: Date.parse(since), includeMerges });
+        s.lastCommitAt ??= history.lastCommitAt ? new Date(history.lastCommitAt).toISOString() : null;
+        return s;
+      });
   let effectiveWindow = windowDays;
   if (repo.createdAt) {
     const age = (now - Date.parse(repo.createdAt)) / DAY;
@@ -479,8 +480,32 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
   }
 
   // Only the history (the lines come from elsewhere, e.g. a zip the user downloaded).
-  if (historyOnly) return { commits: stats.commits, authors: stats.authors, devs90: stats.devs90, bots90: stats.bots90, contributors90: stats.contributors90, weekly: stats.weekly, lastCommitAt: stats.lastCommitAt, windowDays: Math.round(effectiveWindow * 10) / 10, branch: repo.defaultBranch };
+  if (historyOnly) {
+    const stats = await historyP;
+    return { commits: stats.commits, authors: stats.authors, devs90: stats.devs90, bots90: stats.bots90, contributors90: stats.contributors90, weekly: stats.weekly, lastCommitAt: stats.lastCommitAt, windowDays: Math.round(effectiveWindow * 10) / 10, branch: repo.defaultBranch };
+  }
 
+  // Both are awaited; a history failure is reported first (its fix, "assume the frequency", differs).
+  const [h, l] = await Promise.allSettled([historyP, readLines()]);
+  if (h.status === 'rejected') throw h.reason;
+  if (l.status === 'rejected') throw l.reason;
+  const stats = h.value;
+  return {
+    headSha: null,
+    branch: repo.defaultBranch,
+    commits: stats.commits,
+    authors: stats.authors,
+    devs90: stats.devs90,
+    bots90: stats.bots90,
+    contributors90: stats.contributors90,
+    weekly: stats.weekly,
+    lastCommitAt: stats.lastCommitAt,
+    windowDays: Math.round(effectiveWindow * 10) / 10,
+    ...l.value,
+    ...(assumeFrequency ? { assumedFrequency: assumeFrequency } : {}),
+  };
+
+  async function readLines() {
   onPhase('files');
   const tally = new LocTally();
   let treeFiles = 0;
@@ -553,22 +578,12 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
   return finish(sum, locEstimated);
   function finish(sum, locEstimated, via = 'archive') {
     return {
-    headSha: null,
-    branch: repo.defaultBranch,
-    commits: stats.commits,
-    authors: stats.authors,
-    devs90: stats.devs90,
-    bots90: stats.bots90,
-    contributors90: stats.contributors90,
-    weekly: stats.weekly,
-    lastCommitAt: stats.lastCommitAt,
-    windowDays: Math.round(effectiveWindow * 10) / 10,
-    treeFiles,
-    engine: locEstimated ? 'estimate' : 'browser',
-    readVia: locEstimated ? 'estimate' : via,
-    locEstimated,
-    ...(assumeFrequency ? { assumedFrequency: assumeFrequency } : {}),
-    ...sum,
+      treeFiles,
+      engine: locEstimated ? 'estimate' : 'browser',
+      readVia: locEstimated ? 'estimate' : via,
+      locEstimated,
+      ...sum,
     };
+  }
   }
 }

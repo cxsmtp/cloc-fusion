@@ -25,10 +25,14 @@ export async function analyzeRepoApi(repo, { session, conn, workDir, windowDays 
   if (!repo.defaultBranch) return { empty: true, commits: 0, authors: 0, devs90: 0, bots90: 0, contributors90: [], windowDays, weekly: [], loc: 0, files: 0, code: 0, comment: 0, blank: 0, languages: {}, mainLanguage: null };
   const since = new Date(now - windowDays * DAY).toISOString();
 
+  // The history is read while the archive downloads: each waits mostly on the network.
   onPhase('history');
-  const history = await provider.commits(api, repo, since, conn);
-  const stats = statsFromCommits(history.commits, { now, sinceT: Date.parse(since), includeMerges });
-  stats.lastCommitAt ??= history.lastCommitAt ? new Date(history.lastCommitAt).toISOString() : null;
+  const historyP = provider.commits(api, repo, since, conn).then((history) => {
+    const s = statsFromCommits(history.commits, { now, sinceT: Date.parse(since), includeMerges });
+    s.lastCommitAt ??= history.lastCommitAt ? new Date(history.lastCommitAt).toISOString() : null;
+    return s;
+  });
+  historyP.catch(() => {}); // awaited below; this only keeps an early failure from going unhandled
   let effectiveWindow = windowDays;
   if (repo.createdAt) {
     const age = (now - Date.parse(repo.createdAt)) / DAY;
@@ -54,7 +58,13 @@ export async function analyzeRepoApi(repo, { session, conn, workDir, windowDays 
   const { url, format } = provider.archive(repo, conn);
   // Archives via plain https: GitLab refuses fetch's Sec-Fetch-Mode header with 406 (src/nodefetch.js).
   if (api.fetchIsDefault && !api.downloadFetch) api.downloadFetch = nodeFetch;
-  const res = await api.download(url);
+  let res;
+  try {
+    res = await api.download(url);
+  } catch (err) {
+    await historyP; // a history failure is reported first, as before
+    throw err;
+  }
   if (format === 'zip') {
     await mkdir(workDir, { recursive: true });
     const tmp = join(workDir, `archive-${randomBytes(6).toString('hex')}.zip`);
@@ -70,6 +80,7 @@ export async function analyzeRepoApi(repo, { session, conn, workDir, windowDays 
     await readTarGz(Readable.fromWeb(res.body), { onEntry, onFile, maxFileBytes, maxArchiveBytes });
   }
   const sum = tally.summary({ countCategories, locBasis });
+  const stats = await historyP;
   return {
     headSha: null,
     branch: repo.defaultBranch,

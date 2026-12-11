@@ -4,6 +4,14 @@ All notable changes to cloc-fusion. The format follows [Keep a Changelog](https:
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-11
+
+### Changed
+- **Faster scans.** A repository's commit history and its lines are now read at the same time, instead of one after the other, in the standalone page, the web app and the command line. In a browser test with 40 Azure DevOps repositories, the scan took half the time (2.6 s instead of 5.1 s). One GitHub repository took 160 ms instead of 410 ms, with the same number of requests.
+- **Long commit histories load faster.** When GitHub or GitLab says how many pages a list has, the pages are read four at a time and kept in order. Before, they were read one by one. This helps busy repositories with thousands of commits a year, and large organisations' repository lists.
+- **Retries no longer hold up other repositories.** A request waiting to try again gives up its connection while it waits. Repositories that failed for a passing reason are retried two at a time per connection, not one at a time.
+- The progress display redraws at most ten times a second during large scans.
+
 ## [1.7.0] - 2026-12-11
 
 ### Changed
