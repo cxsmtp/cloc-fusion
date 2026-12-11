@@ -10,10 +10,13 @@ import { makeSelector, LocTally } from '../loc.js';
 import { statsFromCommits } from '../commits.js';
 import { languageByName, VCS_DIRS } from '../languages.js';
 import { pool } from '../pool.js';
+import { isTransient } from '../gate.js';
 
 const DAY = 86400000;
 /** Bytes of source per counted line, for the estimate (measured on real code: 45–55). */
 export const BYTES_PER_LINE = 45;
+
+export { isTransient };
 
 const tooBig = (limit) => new Error(`the archive is larger than ${Math.round(limit / 1048576)} MB uncompressed (raise the limit, or use the cloc-fusion app)`);
 
@@ -233,6 +236,32 @@ export async function readGitLabTree(api, repo, { select, tally, maxFileBytes, s
 }
 
 /**
+ * An Azure DevOps repository read file by file (refs → commit → recursive tree → each blob), for
+ * when its zip archive cannot be downloaded (throttling, a dropped connection, a large repository).
+ * Slower, but each request is small. Returns the number of files in the tree.
+ */
+export async function readAzureTree(api, repo, conn, provider, { select, tally, maxFileBytes, signal, concurrency = 4 }) {
+  const base = provider.repoApi(repo, conn);
+  const v = 'api-version=7.1';
+  const ref = `refs/heads/${repo.defaultBranch}`;
+  const refs = await api.get(`${base}/refs?filter=${encodeURIComponent(ref.slice(5))}&${v}`);
+  const head = (refs?.value || []).find((r) => r.name === ref);
+  if (!head) throw new Error(`branch ${repo.defaultBranch} not found`);
+  const commit = await api.get(`${base}/commits/${head.objectId}?${v}`);
+  const tree = await api.get(`${base}/trees/${commit.treeId}?recursive=true&${v}`);
+  const blobs = (tree?.treeEntries || []).filter((e) => e.gitObjectType === 'blob');
+  const wanted = blobs.map((e) => [e, select(e.relativePath)]).filter(([, lang]) => lang);
+  await pool(wanted, concurrency, async ([e, lang]) => {
+    if (signal?.aborted) throw new Error('stopped');
+    if (e.size > maxFileBytes) return tally.addBySize(lang, e.size); // too big to read whole: counted by size
+    const res = await api.download(`${base}/blobs/${e.objectId}?%24format=octetstream&${v}`, { retries: 6, timeoutMs: 120000 });
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (!bytes.subarray(0, 8000).includes(0)) tally.add(lang, bytes);
+  });
+  return blobs.length;
+}
+
+/**
  * Measure code picked from this computer (no Git): a folder's files ([{ path, file }], paths
  * relative to the project) or one archive File (.zip, .tar.gz). Nothing leaves the browser. There is
  * no history, so the result carries `assumedFrequency` for the Fusion cadence.
@@ -299,21 +328,38 @@ export function projectsFromFolder(files, { each = false } = {}) {
  * Measure one repository from the page. `session` is { provider, api }; options as the API engine's.
  * Returns the same shape as the CLI engines, plus `locEstimated` when lines are an estimate.
  */
-export async function measureRepo(repo, { session, conn, windowDays = 365, includeMerges = false, exclude = [], include = [], maxFileBytes = 2 * 1024 * 1024, countMinified = false, maxArchiveBytes = 1024 ** 3, countCategories, locBasis, now = Date.now(), signal, onPhase = () => {} }) {
+export async function measureRepo(repo, { session, conn, windowDays = 365, includeMerges = false, exclude = [], include = [], maxFileBytes = 2 * 1024 * 1024, countMinified = false, maxArchiveBytes = 1024 ** 3, countCategories, locBasis, now = Date.now(), signal, onPhase = () => {}, method = 'archive', assumeFrequency = null, historyOnly = false }) {
   const { provider, api } = session;
   if (!provider.archive || !api) throw new Error(`${provider.label} is not supported in the standalone page`);
   if (!repo.defaultBranch) return { empty: true, commits: 0, authors: 0, devs90: 0, bots90: 0, contributors90: [], windowDays, weekly: [], loc: 0, files: 0, code: 0, comment: 0, blank: 0, languages: {}, mainLanguage: null, engine: 'browser' };
   const since = new Date(now - windowDays * DAY).toISOString();
 
-  onPhase('history');
-  const history = await provider.commits(api, repo, since, conn);
-  const stats = statsFromCommits(history.commits, { now, sinceT: Date.parse(since), includeMerges });
-  stats.lastCommitAt ??= history.lastCommitAt ? new Date(history.lastCommitAt).toISOString() : null;
+  // Each step names itself on failure, so the page can say what failed and offer the right fix.
+  const step = async (name, fn) => {
+    onPhase(name);
+    try {
+      return await fn();
+    } catch (err) {
+      err.step ??= name;
+      throw err;
+    }
+  };
+  // With `assumeFrequency` the history is not read (it could not be): the cadence is assumed.
+  let stats;
+  if (assumeFrequency) stats = { commits: null, authors: null, devs90: null, bots90: null, contributors90: undefined, weekly: [], lastCommitAt: null };
+  else {
+    const history = await step('history', () => provider.commits(api, repo, since, conn));
+    stats = statsFromCommits(history.commits, { now, sinceT: Date.parse(since), includeMerges });
+    stats.lastCommitAt ??= history.lastCommitAt ? new Date(history.lastCommitAt).toISOString() : null;
+  }
   let effectiveWindow = windowDays;
   if (repo.createdAt) {
     const age = (now - Date.parse(repo.createdAt)) / DAY;
     if (Number.isFinite(age) && age > 0) effectiveWindow = Math.min(windowDays, Math.max(1, age));
   }
+
+  // Only the history (the lines come from elsewhere, e.g. a zip the user downloaded).
+  if (historyOnly) return { commits: stats.commits, authors: stats.authors, devs90: stats.devs90, bots90: stats.bots90, contributors90: stats.contributors90, weekly: stats.weekly, lastCommitAt: stats.lastCommitAt, windowDays: Math.round(effectiveWindow * 10) / 10, branch: repo.defaultBranch };
 
   onPhase('files');
   const tally = new LocTally();
@@ -335,29 +381,41 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
   let sum;
   let locEstimated = false;
   if (provider.id === 'gitlab') {
-    onPhase('count');
-    treeFiles = await readGitLabTree(api, repo, { select, tally, maxFileBytes, signal });
-    return finish(tally.summary({ countCategories, locBasis }), false);
+    treeFiles = await step('files', () => readGitLabTree(api, repo, { select, tally, maxFileBytes, signal }));
+    return finish(tally.summary({ countCategories, locBasis }), false, 'files');
+  }
+  const byFile = () => step('files one by one', () => readAzureTree(api, repo, conn, provider, { select, tally, maxFileBytes, signal }));
+  if (method === 'tree' && provider.id === 'azure') {
+    treeFiles = await byFile();
+    return finish(tally.summary({ countCategories, locBasis }), false, 'files');
   }
   try {
     if (session.archiveBlocked) throw new Error('could not reach the archive host');
     // A refused download fails the same way every time: one retry, not five.
-    const res = await api.download(url, { retries: 1 });
+    const res = await step('download', () => api.download(url, { retries: 1 }));
     session.archiveTried = true;
-    onPhase('count');
-    if (format === 'zip') await readZipBytes(await readAll(res.body, maxArchiveBytes, signal), { onEntry, onFile, maxFileBytes, maxArchiveBytes });
-    else await readTarGzWeb(res.body, { onEntry, onFile, maxFileBytes, maxArchiveBytes, signal });
+    await step('download', async () => {
+      onPhase('count');
+      if (format === 'zip') await readZipBytes(await readAll(res.body, maxArchiveBytes, signal), { onEntry, onFile, maxFileBytes, maxArchiveBytes });
+      else await readTarGzWeb(res.body, { onEntry, onFile, maxFileBytes, maxArchiveBytes, signal });
+    });
     sum = tally.summary({ countCategories, locBasis });
   } catch (err) {
     // A download the browser refused (cross-origin) shows as "could not reach". GitHub has a
     // per-language byte count to fall back on; the other platforms allow their archives.
-    if (provider.id !== 'github' || !/could not reach/.test(err.message)) throw err;
-    if (!session.archiveTried) session.archiveBlocked = true;
-    sum = await estimateFromLanguages(api, repo, { countCategories });
-    locEstimated = true;
+    if (provider.id === 'github' && /could not reach/.test(err.message)) {
+      if (!session.archiveTried) session.archiveBlocked = true;
+      sum = await step('estimate', () => estimateFromLanguages(api, repo, { countCategories }));
+      locEstimated = true;
+    } else if (provider.id === 'azure' && method === 'auto' && isTransient(err)) {
+      // Self-correcting: an Azure DevOps archive that could not be downloaded is read file by file.
+      const fresh = new LocTally();
+      treeFiles = await step('files one by one', () => readAzureTree(api, repo, conn, provider, { select, tally: fresh, maxFileBytes, signal }));
+      return finish(fresh.summary({ countCategories, locBasis }), false, 'files');
+    } else throw err;
   }
   return finish(sum, locEstimated);
-  function finish(sum, locEstimated) {
+  function finish(sum, locEstimated, via = 'archive') {
     return {
     headSha: null,
     branch: repo.defaultBranch,
@@ -371,7 +429,9 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
     windowDays: Math.round(effectiveWindow * 10) / 10,
     treeFiles,
     engine: locEstimated ? 'estimate' : 'browser',
+    readVia: locEstimated ? 'estimate' : via,
     locEstimated,
+    ...(assumeFrequency ? { assumedFrequency: assumeFrequency } : {}),
     ...sum,
     };
   }

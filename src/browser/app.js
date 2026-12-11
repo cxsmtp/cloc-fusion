@@ -7,6 +7,8 @@ import { tokenPageUrl } from '../tokenpages.js';
 import { overrideMatcher, buildReport, reprice } from '../report/build.js';
 import { classifyRepos, dedupeRepos, allOrgIds } from '../discover.js';
 import { measureRepo, measureLocalProject, projectsFromFolder } from './engine.js';
+import { diagnose, FIX_LABELS } from './diagnose.js';
+import { AdaptiveGate, parallelPlan, isTransient } from '../gate.js';
 import { pool } from '../pool.js';
 import { toHtml } from '../report/html.js';
 import { toCsv, toContributorsCsv } from '../report/csv.js';
@@ -123,7 +125,7 @@ function guarded(fn) {
 function startingSettings() {
   const base = clone(UI_DEFAULTS);
   base.maxArchiveBytes = 1024 ** 3; // held in the page's memory
-  base.concurrency = 6;
+  base.parallel = 'auto';
   for (const c of base.connections) c.auth = { method: 'pat' };
   try {
     const saved = JSON.parse(store.get(STORE) || 'null');
@@ -140,6 +142,8 @@ const locals = []; // projects picked from this computer (folders, archives): in
 let localEach = false;
 let job = null; // { running, done, total, log, abort, current }
 let report = null; // the last report
+// The last scan's repositories and results, kept so failed ones can be measured again and the report rebuilt.
+let scan = null; // { repos, results: Map, problems, started, localFiles: Map, gates: Map, failures: Map, timings: Map }
 function save() {
   store.set(STORE, JSON.stringify(cfg));
 }
@@ -577,7 +581,7 @@ const renderSettings = guarded(function renderSettings() {
   const cats = [['code', 'Code'], ['markup', 'Markup (HTML, templates)'], ['iac', 'Infrastructure as code'], ['data', 'Data (JSON, YAML, XML)'], ['docs', 'Docs']];
   const chosen = new Set(cfg.countCategories || []);
   $('#settings').replaceChildren(
-    h('div', { class: 'grid' }, field('Commit history window (days)', num(['windowDays'], { min: 1, max: 3650 })), field('Lines of code count', seg(['locBasis'], [['code', 'Code'], ['code+comments', '+ comments'], ['all', 'All lines']])), field('Repositories at once', num(['concurrency'], { min: 1, max: 12 }), 'Browsers open about 6 connections per site.')),
+    h('div', { class: 'grid' }, field('Commit history window (days)', num(['windowDays'], { min: 1, max: 3650 })), field('Lines of code count', seg(['locBasis'], [['code', 'Code'], ['code+comments', '+ comments'], ['all', 'All lines']])), field('Repositories at once', h('select', { onchange: (e) => (set(['parallel'], e.target.value === 'auto' ? 'auto' : Number(e.target.value)), save()) }, h('option', { value: 'auto', selected: parallelSetting() === 'auto' }, 'Auto (recommended)'), Array.from({ length: 12 }, (_, i) => h('option', { value: i + 1, selected: Number(parallelSetting()) === i + 1 }, `Up to ${i + 1}`))), 'Auto starts at a level safe for each platform and plan, goes faster while everything succeeds, and slows down as soon as the platform pushes back. A number is the most it uses; it still slows down when needed.')),
     h('div', { class: 'row', style: 'margin-top:14px;gap:22px' }, toggle(['includeArchived'], 'Include archived repositories'), toggle(['includeForks'], 'Include forks'), toggle(['includeMerges'], 'Count merge commits'), toggle(['countMinified'], 'Count minified files (*.min.js, *.min.css, *-bundle.js), sized by the dense-file rule')),
     h('div', { class: 'field', style: 'margin-top:14px' }, h('span', null, 'File types that count'), h('div', { class: 'pills' }, cats.map(([id, label]) => h('button', { type: 'button', class: `pill-btn${chosen.has(id) ? ' on' : ''}`, onclick: () => (chosen.has(id) ? chosen.delete(id) : chosen.add(id), set(['countCategories'], [...chosen]), renderSettings()) }, label)))),
   );
@@ -623,18 +627,104 @@ const renderOverrides = guarded(function renderOverrides() {
 
 // ---------- the scan ----------
 const keyOf = (r) => `${r.connection}|${r.fullName}`;
+const stamp = () => new Date().toISOString().slice(11, 19);
+/** Every line of the scan, with the time, for the log file (the panel shows the last 400). */
+function logLine(line) {
+  if (!job) return;
+  job.log.push(line);
+  if (job.log.length > 400) job.log.splice(0, job.log.length - 400);
+  job.full.push(`${stamp()}  ${line}`);
+  if (job.full.length > 50000) job.full.splice(0, job.full.length - 50000);
+  renderProgress();
+}
+const measureOpts = (signal) => ({ windowDays: cfg.windowDays, includeMerges: cfg.includeMerges, exclude: cfg.exclude, include: cfg.include, maxFileBytes: cfg.maxFileBytes, countMinified: Boolean(cfg.countMinified), maxArchiveBytes: Math.min(cfg.maxArchiveBytes || 1024 ** 3, 2 * 1024 ** 3), countCategories: cfg.countCategories, locBasis: cfg.locBasis, signal });
+/** "Repositories at once": 'auto' (by platform, adjusted as it goes) or a number (the ceiling). */
+const parallelSetting = () => cfg.parallel ?? 'auto';
+function gateFor(connName) {
+  if (!scan.gates.has(connName)) {
+    const conn = cfg.connections.find((c) => c.name === connName) || { provider: 'local' };
+    const plan = connName === 'folders' ? { start: 4, max: 4, why: 'files on this computer' } : parallelPlan(conn, parallelSetting());
+    const gate = new AdaptiveGate({ ...plan, name: connName, onChange: (n, dir) => logLine(`${connName}: ${dir === 'down' ? `slowing down to ${n} at once (the platform pushed back)` : `${n} at once`}`) });
+    gate.plan = plan;
+    scan.gates.set(connName, gate);
+    if (connName !== 'folders') logLine(`${connName}: starting with ${plan.start} at once, up to ${plan.max} (${plan.why})`);
+  }
+  return scan.gates.get(connName);
+}
+
+/** Measure one repository into the scan's results; a failure is diagnosed and kept with its options. */
+async function measureOne(repo, { method = 'archive', assumeFrequency = null, zipFile = null, signal = job?.abort?.signal } = {}) {
+  const key = keyOf(repo);
+  const t0 = Date.now();
+  const session = sessions[repo.connection];
+  const conn = cfg.connections.find((c) => c.name === repo.connection);
+  const opts = measureOpts(signal);
+  const f = scan.failures.get(key);
+  if (f) f.attempts.push({ at: new Date().toISOString(), method: zipFile ? 'zip' : assumeFrequency ? 'assume' : method });
+  try {
+    let m;
+    if (scan.localFiles.has(key)) m = await measureLocalProject(scan.localFiles.get(key), { ...opts, frequency: localFrequency() });
+    else if (zipFile) {
+      // Lines from the zip the user downloaded; history from the platform if it answers.
+      m = { ...(await measureLocalProject({ kind: 'zip', name: repo.name, file: zipFile }, { ...opts, frequency: localFrequency() })), readVia: 'zip you downloaded' };
+      try {
+        if (!session || !repo.defaultBranch) throw new Error('no history to read');
+        const hist = await measureRepo(repo, { ...opts, session, conn, historyOnly: true });
+        m = { ...m, ...hist, assumedFrequency: undefined, engine: 'local', readVia: 'zip you downloaded' };
+      } catch (err) {
+        logLine(`  ${repo.fullName}: history could not be read either (${err.message}); its change frequency is assumed`);
+      }
+    } else {
+      if (!session) throw Object.assign(new Error(`${repo.connection} is not signed in`), { step: 'sign-in' });
+      m = await gateFor(repo.connection).run(() => measureRepo(repo, { ...opts, session, conn, method, assumeFrequency }));
+    }
+    scan.results.set(key, { ...repo, ...m, analyzedAt: new Date().toISOString() });
+    scan.timings.set(key, Date.now() - t0);
+    if (f) {
+      f.fixed = `${{ archive: 'downloaded', files: 'read file by file', estimate: 'estimated from language statistics', 'zip you downloaded': 'measured from the zip you downloaded' }[m.readVia] || 'measured'}${m.assumedFrequency && !scan.localFiles.has(key) ? ', change frequency assumed' : ''}, on attempt ${f.attempts.length}`;
+      logLine(`✓ ${repo.fullName}: fixed (${f.fixed})`);
+      scan.failures.delete(key);
+      scan.fixed.set(key, f);
+    }
+    return true;
+  } catch (err) {
+    scan.timings.set(key, Date.now() - t0);
+    const d = diagnose(err, repo);
+    scan.results.set(key, { ...repo, error: err.message });
+    const rec = f || { repo, attempts: [{ at: new Date(t0).toISOString(), method }] };
+    rec.diag = d;
+    rec.busy = false;
+    scan.failures.set(key, rec);
+    logLine(`✗ ${repo.fullName}: ${err.message}${d.stepText ? ` (while ${d.stepText})` : ''}`);
+    return false;
+  }
+}
+
+function rebuildReport({ quiet = false } = {}) {
+  report = buildReport(cfg, scan.repos.map((r) => scan.results.get(keyOf(r)) || r), scan.problems, { started: scan.started, partial: Boolean(job?.abort?.signal.aborted) });
+  report.estimatedRepos = report.repos.filter((r) => r.locEstimated).length;
+  if (!quiet) renderAll();
+}
+
+// Mix the connections so one slow platform does not hold up the others.
+function interleave(list) {
+  const by = new Map();
+  for (const r of list) by.set(r.connection, [...(by.get(r.connection) || []), r]);
+  const out = [];
+  for (let i = 0; out.length < list.length; i++) for (const l of by.values()) if (l[i]) out.push(l[i]);
+  return out;
+}
+
 async function runScan(limit) {
   const started = Date.now();
   const abort = new AbortController();
-  job = { running: true, done: 0, total: 0, log: [], current: 'discovering repositories', abort, estimated: 0 };
-  const log = (line) => {
-    job.log.push(line);
-    if (job.log.length > 400) job.log.splice(0, job.log.length - 400);
-    renderProgress();
-  };
+  job = { running: true, done: 0, total: 0, log: [], full: [], current: 'discovering repositories', abort, estimated: 0 };
+  scan = { repos: [], results: new Map(), problems: [], started, localFiles: new Map(), gates: new Map(), failures: new Map(), fixed: new Map(), timings: new Map() };
+  const log = logLine;
+  log(`cloc-fusion ${VERSION} · scan started ${new Date(started).toISOString()}`);
   renderPlan();
   renderProgress();
-  const problems = [];
+  const problems = scan.problems;
   const found = [];
   const overrideFor = overrideMatcher(cfg);
   for (const conn of cfg.connections) {
@@ -652,23 +742,32 @@ async function runScan(limit) {
       continue;
     }
     await pool(orgs, 4, async (org) => {
-      try {
-        const list = classifyRepos(cfg, conn, org, await session.provider.listRepos(session.api, org, conn), overrideFor);
-        found.push(...list);
-        log(`${conn.name} · ${org}: ${list.length} repositories (${list.filter((r) => !r.skip).length} to measure)`);
-      } catch (err) {
-        problems.push({ connection: conn.name, org, error: err.message });
-        log(`✗ ${conn.name} · ${org}: ${err.message}`);
+      // Listing is retried once, after a pause, before it counts as a problem.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const list = classifyRepos(cfg, conn, org, await session.provider.listRepos(session.api, org, conn), overrideFor);
+          found.push(...list);
+          log(`${conn.name} · ${org}: ${list.length} repositories (${list.filter((r) => !r.skip).length} to measure)`);
+          return;
+        } catch (err) {
+          if (attempt < 1 && isTransient(err)) {
+            log(`  ${conn.name} · ${org}: ${err.message}; trying again in 5 s`);
+            await new Promise((r) => setTimeout(r, 5000));
+            continue;
+          }
+          problems.push({ connection: conn.name, org, error: err.message });
+          log(`✗ ${conn.name} · ${org}: ${err.message}`);
+          return;
+        }
       }
     });
   }
   // Folders and archives picked from this computer: one project each, at the assumed frequency.
-  const localFiles = new Map();
   for (const p of locals) {
     const repo = { connection: 'folders', provider: 'local', org: p.org, name: p.name, fullName: p.org === 'folders' ? p.name : `${p.org}/${p.name}` };
     const o = overrideFor(repo);
     found.push({ ...repo, skip: o.exclude ? 'excluded by override' : null, criticality: o.criticality ?? null, scansOverride: o.scans ?? null, modelOverride: o.model ?? null, locOverride: o.loc ?? null });
-    localFiles.set(keyOf(repo), p);
+    scan.localFiles.set(keyOf(repo), p);
   }
   if (locals.length) log(`folders: ${locals.length} project${locals.length === 1 ? '' : 's'} from this computer`);
   let repos = dedupeRepos(found);
@@ -678,35 +777,159 @@ async function runScan(limit) {
     const keep = new Set(toMeasure.map(keyOf));
     repos = repos.filter((r) => r.skip || keep.has(keyOf(r)));
   }
+  scan.repos = repos;
   job.total = toMeasure.length;
   job.current = '';
   renderProgress();
-  const results = new Map();
-  const opts = { windowDays: cfg.windowDays, includeMerges: cfg.includeMerges, exclude: cfg.exclude, include: cfg.include, maxFileBytes: cfg.maxFileBytes, countMinified: Boolean(cfg.countMinified), maxArchiveBytes: Math.min(cfg.maxArchiveBytes || 1024 ** 3, 2 * 1024 ** 3), countCategories: cfg.countCategories, locBasis: cfg.locBasis, signal: abort.signal };
-  await pool(toMeasure, Math.max(1, Math.min(12, cfg.concurrency || 6)), async (repo) => {
+  // Each connection has its own adaptive limit; this only bounds the page as a whole.
+  await pool(interleave(toMeasure), 16, async (repo) => {
     if (abort.signal.aborted) return;
-    const session = sessions[repo.connection];
     job.current = repo.fullName;
-    try {
-      const m = localFiles.has(keyOf(repo))
-        ? await measureLocalProject(localFiles.get(keyOf(repo)), { ...opts, frequency: localFrequency() })
-        : await measureRepo(repo, { ...opts, session, conn: cfg.connections.find((c) => c.name === repo.connection) });
-      results.set(keyOf(repo), { ...repo, ...m, analyzedAt: new Date().toISOString() });
-      if (m.locEstimated) job.estimated++;
-    } catch (err) {
-      results.set(keyOf(repo), { ...repo, error: err.message });
-      log(`✗ ${repo.fullName}: ${err.message}`);
-    }
+    const ok = await measureOne(repo);
+    if (ok && scan.results.get(keyOf(repo))?.locEstimated) job.estimated++;
     job.done++;
     renderProgress();
   });
-  report = buildReport(cfg, repos.map((r) => results.get(keyOf(r)) || r), problems, { started, partial: abort.signal.aborted });
-  report.estimatedRepos = report.repos.filter((r) => r.locEstimated).length;
+  // Self-correcting: what failed for a passing reason is tried again, one at a time, after a pause;
+  // an Azure DevOps archive that will not download is read file by file.
+  for (const [round, wait] of [[1, 5], [2, 20]]) {
+    const again = [...scan.failures.values()].filter((f) => f.diag.transient && !abort.signal.aborted).map((f) => f.repo);
+    if (!again.length) break;
+    log(`Retrying ${again.length} repositor${again.length === 1 ? 'y' : 'ies'} one at a time in ${wait} s (round ${round} of 2)…`);
+    job.current = `retrying in ${wait} s`;
+    renderProgress();
+    await new Promise((r) => setTimeout(r, wait * 1000));
+    for (const g of scan.gates.values()) Object.assign(g, { limit: 1, max: 1 });
+    for (const repo of again) {
+      if (abort.signal.aborted) break;
+      job.current = `retrying ${repo.fullName}`;
+      await measureOne(repo, { method: 'auto' });
+    }
+  }
+  rebuildReport({ quiet: true });
   job.running = false;
-  log(`Done: ${report.counts.measured} repositories measured${report.estimatedRepos ? ` (${report.estimatedRepos} with estimated lines)` : ''}.`);
+  const left = scan.failures.size;
+  log(`Done: ${report.counts.measured} repositories measured${report.estimatedRepos ? ` (${report.estimatedRepos} with estimated lines)` : ''}${scan.fixed.size ? `, ${scan.fixed.size} fixed by retrying` : ''}${left ? `, ${left} still need${left === 1 ? 's' : ''} attention` : ''}.`);
   renderAll();
-  toast(abort.signal.aborted ? 'Scan stopped: the report covers what was measured' : 'Scan complete: the report is ready');
+  toast(abort.signal.aborted ? 'Scan stopped: the report covers what was measured' : left ? `Scan complete: ${left} repositor${left === 1 ? 'y needs' : 'ies need'} attention (see the options under the progress)` : 'Scan complete: the report is ready');
 }
+
+/** Apply one of the options to failed repositories, then rebuild the report. */
+async function applyFix(keys, fix) {
+  if (!scan || job?.running) return;
+  const list = keys.map((k) => scan.failures.get(k)).filter(Boolean);
+  if (!list.length) return;
+  if (fix === 'zip') return pickZip(list[0]);
+  if (fix === 'exclude') {
+    for (const f of list) {
+      cfg.overrides = { ...(cfg.overrides || {}), [`${f.repo.connection}:${f.repo.fullName}`]: { ...(cfg.overrides?.[`${f.repo.connection}:${f.repo.fullName}`] || {}), exclude: true } };
+      scan.results.set(keyOf(f.repo), { ...f.repo, skip: 'excluded by override' });
+      scan.failures.delete(keyOf(f.repo));
+      logLine(`${f.repo.fullName}: left out (a rule was added; remove it under Rules to measure it again)`);
+    }
+    save();
+    rebuildReport();
+    return;
+  }
+  for (const f of list) f.busy = true;
+  renderProgress();
+  for (const g of scan.gates.values()) Object.assign(g, { limit: 1, max: 1 });
+  const abort = new AbortController();
+  for (const f of list) {
+    logLine(`${f.repo.fullName}: ${FIX_LABELS[fix].toLowerCase()}…`);
+    await measureOne(f.repo, { method: fix === 'files' ? 'tree' : 'auto', assumeFrequency: fix === 'assume' ? localFrequency() : null, signal: abort.signal });
+  }
+  rebuildReport();
+}
+
+/** "Measure a zip I download": the user downloads it signed in, then picks the file. */
+function pickZip(f) {
+  const input = h('input', { type: 'file', accept: '.zip,.tar.gz,.tgz', hidden: true });
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    input.remove();
+    if (!file) return;
+    f.busy = true;
+    renderProgress();
+    logLine(`${f.repo.fullName}: measuring ${file.name} (${Math.round(file.size / 1024)} KB)…`);
+    await measureOne(f.repo, { zipFile: file });
+    rebuildReport();
+  });
+  document.body.append(input);
+  input.click();
+}
+const zipLink = (repo) => {
+  try {
+    const conn = cfg.connections.find((c) => c.name === repo.connection);
+    const p = providerOf(repo.provider);
+    return p?.archive ? p.archive(repo, conn).url : repo.webUrl;
+  } catch {
+    return repo.webUrl;
+  }
+};
+
+// ---------- the log file ----------
+/** A plain-text log of the last scan: setup, timeline, every repository's outcome, and what failed, why, and what was tried. */
+function buildLog() {
+  const L = [];
+  const r = report;
+  const sec = (t) => L.push('', `== ${t} ${'='.repeat(Math.max(3, 70 - t.length))}`);
+  L.push(`cloc-fusion ${VERSION} · diagnostic log · ${new Date().toISOString()}`);
+  L.push(`Page: ${location.protocol === 'file:' ? 'opened from disk (file://)' : location.origin} · Browser: ${navigator.userAgent}`);
+  L.push('No tokens or passwords are in this file.');
+  sec('Settings');
+  L.push(`Commit window ${cfg.windowDays} days · lines counted: ${cfg.locBasis} · file types: ${(cfg.countCategories || []).join(', ')} · archive limit ${Math.round((cfg.maxArchiveBytes || 0) / 1048576)} MB · repositories at once: ${parallelSetting()}`);
+  sec('Connections');
+  for (const c of cfg.connections) {
+    const g = scan?.gates.get(c.name);
+    L.push(`${c.name} · ${c.provider} · ${c.apiUrl || '(default address)'} · sign-in: ${status[c.name]?.state || 'not signed in'} · scope: ${Array.isArray(c.orgs) ? c.orgs.join(', ') : c.orgs || 'all'}${g ? ` · at once: started ${g.plan.start}, peak ${g.peak}, slowed down ${g.cuts}×, ceiling ${g.plan.max} (${g.plan.why})` : ''}`);
+  }
+  if (locals.length) L.push(`folders · ${locals.length} project(s) from this computer`);
+  if (r) {
+    sec('Summary');
+    L.push(`${r.counts.discovered} found · ${r.counts.measured} measured · ${r.counts.skipped} skipped · ${r.counts.failed} failed · ${r.counts.empty} empty`);
+    L.push(`Lines of code ${fmt(r.totals.lines)} · commits ${fmt(r.totals.commits)} · developers (90 days) ${fmt(r.developers?.total)} · Fusion scans ${fmt(r.totals.scans)} · credits ${r.credits.known ? fmt(r.credits.total, 1) : 'not priced'}`);
+    if (scan?.fixed.size) L.push(`Fixed automatically or by an option: ${scan.fixed.size}`);
+  }
+  if (scan?.failures.size) {
+    sec(`Needs attention (${scan.failures.size})`);
+    for (const f of scan.failures.values()) {
+      const d = f.diag;
+      L.push(`✗ ${f.repo.fullName}  [${f.repo.connection}]`);
+      L.push(`  What happened: ${d.title}${d.stepText ? `, while ${d.stepText}` : ''}`);
+      L.push(`  Error: ${d.message}`);
+      if (d.status || d.path) L.push(`  Request: ${d.path || ''}${d.status ? ` → HTTP ${d.status}` : ''}`);
+      L.push(`  Why: ${d.explain}`);
+      L.push(`  Tried: ${f.attempts.map((a) => `${a.at.slice(11, 19)} ${a.method}`).join(' → ')}`);
+      L.push(`  Options: ${d.fixes.map((x) => FIX_LABELS[x]).join(' · ')}`);
+      L.push(`  Repository: default branch ${f.repo.defaultBranch || '(none)'}${f.repo.sizeKb != null ? ` · size ${fmt(f.repo.sizeKb)} KB` : ''}${f.repo.webUrl ? ` · ${f.repo.webUrl}` : ''}`);
+    }
+  }
+  if (scan?.fixed.size) {
+    sec(`Fixed (${scan.fixed.size})`);
+    for (const f of scan.fixed.values()) L.push(`✓ ${f.repo.fullName}: first failed with "${f.diag.message}"${f.diag.stepText ? ` while ${f.diag.stepText}` : ''}; ${f.fixed}`);
+  }
+  if (r) {
+    sec('Every repository');
+    L.push(['Repository', 'Connection', 'Status', 'Read via', 'Seconds', 'Lines of code', 'Commits', 'Developers (90 d)', 'Change frequency'].join('\t'));
+    for (const x of r.repos) L.push([x.fullName, x.connection, x.error ? `failed: ${x.error}` : x.skip ? `skipped: ${x.skip}` : x.empty ? 'empty' : 'measured', x.readVia || x.engine || '', scan?.timings.has(keyOf(x)) ? (scan.timings.get(keyOf(x)) / 1000).toFixed(1) : '', x.lines ?? x.loc ?? '', x.commits ?? '', x.devs90 ?? '', x.frequencyLabel || ''].join('\t'));
+    if (r.notes?.length) {
+      sec('Why numbers may differ');
+      for (const n of r.notes) {
+        L.push(`${n.level === 'warn' ? '!' : '•'} ${n.title}: ${n.detail}`);
+        for (const i of n.items || []) L.push(`    - ${i}`);
+      }
+    }
+    if (r.problems?.length) {
+      sec('Listing problems');
+      for (const p of r.problems) L.push(`✗ ${p.connection}${p.org ? ` / ${p.org}` : ''}: ${p.error}`);
+    }
+  }
+  sec('Timeline');
+  L.push(...(job?.full || []));
+  return L.join('\n') + '\n';
+}
+const downloadLog = () => download(`cloc-fusion-log-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.txt`, buildLog(), 'text/plain');
 function repriceNow() {
   if (!report || job?.running) return renderEstimate();
   const estimated = report.estimatedRepos;
@@ -745,7 +968,6 @@ function renderProgress() {
   if (!job) return (box.hidden = true);
   box.hidden = false;
   const pct = job.total ? Math.floor((job.done / job.total) * 100) : job.running ? 0 : 100;
-  const problems = job.log.filter((l) => /^\s*✗/.test(l));
   box.replaceChildren(
     ...[
       h('div', { class: 'eyebrow' }, job.running ? 'Scanning' : 'Scan complete'),
@@ -753,12 +975,43 @@ function renderProgress() {
       h('div', { class: 'bar' }, h('span', { style: `width:${pct}%` })),
       job.running ? h('div', { class: 'unit', style: 'margin-top:8px' }, h('span', { class: 'spin' }), ` ${job.current || 'measuring…'}`) : null,
       job.running && cfg.connections.some(isGitLabCom) ? h('div', { class: 'unit', style: 'margin-top:6px' }, 'GitLab.com free plans allow 100 requests a minute: if GitLab asks the page to slow down, it waits and carries on.') : null,
-      !job.running && problems.length ? h('div', { class: 'warn-box' }, `${problems.length} problem${problems.length === 1 ? '' : 's'} while listing or measuring:`, h('ul', null, problems.slice(0, 5).map((l) => h('li', null, l.replace(/^\s*✗\s*/, ''))))) : null,
+      !job.running ? fixPanel() : null,
+      !job.running && scan?.problems.length ? h('div', { class: 'warn-box' }, `${scan.problems.length} problem${scan.problems.length === 1 ? '' : 's'} while listing repositories:`, h('ul', null, scan.problems.slice(0, 5).map((p) => h('li', null, `${p.connection}${p.org ? ` · ${p.org}` : ''}: ${p.error}`)))) : null,
       h('details', { class: 'more', style: 'margin-top:10px', open: job.running }, h('summary', null, 'Activity'), h('div', { class: 'log', id: 'log' }, job.log.join('\n'))),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { type: 'button', class: 'sm', onclick: downloadLog, title: 'Every step, every repository, and what failed, why and what was tried. No tokens.' }, icon('download'), 'Download the log')),
     ].filter(Boolean),
   );
   const log = $('#log');
   if (log) log.scrollTop = log.scrollHeight;
+}
+// Repositories that still failed after the automatic retries: why, and the options that can fix them.
+function fixPanel() {
+  if (!scan?.failures.size) return scan?.fixed.size ? h('div', { class: 'ok-box' }, `${scan.fixed.size} repositor${scan.fixed.size === 1 ? 'y' : 'ies'} failed at first and ${scan.fixed.size === 1 ? 'was' : 'were'} fixed by retrying. The log has the details.`) : null;
+  const all = [...scan.failures.values()];
+  const busy = all.some((f) => f.busy);
+  const btn = (keys, fix, primary) => h('button', { type: 'button', class: `sm${primary ? ' primary' : ''}`, disabled: busy, onclick: () => applyFix(keys, fix) }, FIX_LABELS[fix]);
+  return h(
+    'div',
+    { class: 'fix-box' },
+    h('div', { class: 'row', style: 'justify-content:space-between' }, h('b', null, `${all.length} repositor${all.length === 1 ? 'y needs' : 'ies need'} attention`), all.length > 1 ? btn(all.map((f) => keyOf(f.repo)), 'retry', true) : null),
+    h('p', { class: 'unit', style: 'margin:4px 0 8px' }, 'Each was retried automatically. Pick an option for each: the report updates as soon as one works.'),
+    h(
+      'ul',
+      null,
+      all.map((f) => {
+        const k = keyOf(f.repo);
+        const d = f.diag;
+        return h(
+          'li',
+          null,
+          h('div', { class: 'fix-head' }, h('span', null, f.repo.fullName), f.busy ? h('span', { class: 'spin' }) : null),
+          h('div', { class: 'fix-why' }, h('b', null, d.title), d.stepText ? ` while ${d.stepText}` : '', d.status ? ` (HTTP ${d.status})` : ''),
+          h('details', null, h('summary', null, 'Why, and what the options do'), h('p', null, d.explain), h('p', { class: 'mono' }, d.message), d.fixes.includes('zip') ? h('p', null, 'Measure a zip I download: ', h('a', { href: zipLink(f.repo), target: '_blank', rel: 'noopener' }, 'download the code'), ' (opens in your signed-in browser), then pick the file. History is still read from the platform if it answers.') : null, h('p', null, `Tried ${f.attempts.length}×: ${f.attempts.map((a) => a.method).join(', ')}.`)),
+          h('div', { class: 'row fix-actions' }, d.fixes.map((x, i) => btn([k], x, i === 0))),
+        );
+      }),
+    ),
+  );
 }
 function renderEstimate() {
   const box = $('#estimate');
@@ -785,6 +1038,7 @@ function renderEstimate() {
       h('button', { type: 'button', class: 'sm', onclick: () => download(`${name}.csv`, `﻿${toCsv(report)}`, 'text/csv') }, 'CSV'),
       h('button', { type: 'button', class: 'sm', onclick: () => download(`cloc-fusion-contributors-${r.generatedAt.slice(0, 10)}.csv`, toContributorsCsv(report), 'text/csv') }, 'Contributors'),
       h('button', { type: 'button', class: 'sm', onclick: () => download(`${name}.json`, JSON.stringify(report, null, 2), 'application/json') }, 'JSON'),
+      scan ? h('button', { type: 'button', class: 'sm', onclick: downloadLog, title: 'A detailed log of the scan: every repository, what failed, why and what was tried' }, 'Log') : null,
     ),
     h('div', { class: 'unit', style: 'margin-top:10px' }, `Measured ${new Date(r.generatedAt).toLocaleString()} · cloc-fusion ${r.version}${r.partial ? ' · partial' : ''}`),
     notesBox(r.notes),

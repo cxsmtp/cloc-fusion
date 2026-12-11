@@ -100,6 +100,10 @@ export function reportNotes(report) {
   if (dev && dev.coveredDays < dev.windowDays)
     add('dev-window', 'info', `Developers cover ${n(dev.coveredDays)} days, not ${n(dev.windowDays)}`, `The commit window is ${n(windowDays)} days, so commits older than that were not read.`);
 
+  const assumed = git.filter((r) => r.assumedFrequency);
+  if (assumed.length)
+    add('assumed', 'warn', `${plural(assumed.length, 'repository has', 'repositories have')} an assumed change frequency`, 'Their commit history could not be read, so their lines of code were counted but their Fusion cadence is assumed (as chosen when fixing them), not measured. Retry them later to measure it.', assumed.map((r) => `${r.fullName}: ${r.frequencyLabel}`));
+
   const folders = measured.filter(local);
   if (folders.length && git.length)
     add('folders', 'info', `${plural(folders.length, 'project')} from folders or archives have no history`, 'They add lines of code and scans (at the assumed change frequency) but no commits or developers.');
