@@ -81,7 +81,7 @@ test('browser engine: when GitHub refuses the archive, lines are estimated and m
   assert.equal(est.loc, 1000);
   assert.equal(est.mainLanguage, 'JavaScript');
   // Other platforms allow their archives: a failure there is an error, not an estimate.
-  await assert.rejects(measureRepo(repo, { session: { provider: providerOf('bitbucket'), api }, conn: { provider: 'bitbucket' } }), /could not reach/);
+  await assert.rejects(measureRepo({ ...repo, project: 'P', name: 'web' }, { session: { provider: providerOf('bitbucket-server'), api }, conn: { provider: 'bitbucket-server', apiUrl: 'https://bitbucket.acme.test' } }), /could not reach/);
 });
 
 test('browser engine: GitLab is read file by file (its archive endpoint refuses browsers), lines exact', async () => {

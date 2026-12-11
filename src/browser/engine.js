@@ -236,6 +236,29 @@ export async function readGitLabTree(api, repo, { select, tally, maxFileBytes, s
 }
 
 /**
+ * A Bitbucket Cloud repository read file by file through its API (api.bitbucket.org allows pages;
+ * the archive host bitbucket.org does not send the CORS header a browser needs, so its archives
+ * can never be read here). One listing request per 100 entries, then one request per counted file.
+ */
+export async function readBitbucketTree(api, repo, { select, tally, maxFileBytes, signal, concurrency = 3 }) {
+  const base = `/repositories/${repo.fullName.split('/').map(encodeURIComponent).join('/')}`;
+  const branch = await api.get(`${base}/refs/branches/${encodeURIComponent(repo.defaultBranch)}`);
+  const hash = branch?.target?.hash;
+  if (!hash) throw new Error(`branch ${repo.defaultBranch} not found`);
+  const entries = await api.paginate(`${base}/src/${hash}/?pagelen=100&max_depth=100`, { items: (d) => d?.values || [], next: (d) => d?.next || null });
+  const files = entries.filter((e) => e.type === 'commit_file');
+  const wanted = files.map((e) => [e, select(e.path)]).filter(([, lang]) => lang);
+  await pool(wanted, concurrency, async ([e, lang]) => {
+    if (signal?.aborted) throw new Error('stopped');
+    if (e.size > maxFileBytes) return tally.addBySize(lang, e.size); // too big to read whole: counted by size
+    const res = await api.download(`${base}/src/${hash}/${e.path.split('/').map(encodeURIComponent).join('/')}`, { retries: 6, timeoutMs: 120000 });
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (!bytes.subarray(0, 8000).includes(0)) tally.add(lang, bytes);
+  });
+  return files.length;
+}
+
+/**
  * An Azure DevOps repository read file by file (refs → commit → recursive tree → each blob), for
  * when its zip archive cannot be downloaded (throttling, a dropped connection, a large repository).
  * Slower, but each request is small. Returns the number of files in the tree.
@@ -382,6 +405,10 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
   let locEstimated = false;
   if (provider.id === 'gitlab') {
     treeFiles = await step('files', () => readGitLabTree(api, repo, { select, tally, maxFileBytes, signal }));
+    return finish(tally.summary({ countCategories, locBasis }), false, 'files');
+  }
+  if (provider.id === 'bitbucket') {
+    treeFiles = await step('files', () => readBitbucketTree(api, repo, { select, tally, maxFileBytes, signal }));
     return finish(tally.summary({ countCategories, locBasis }), false, 'files');
   }
   const byFile = () => step('files one by one', () => readAzureTree(api, repo, conn, provider, { select, tally, maxFileBytes, signal }));
