@@ -18,7 +18,7 @@ export function diagnose(err, repo = {}) {
   try {
     if (err?.url) path = new URL(err.url).pathname;
   } catch {}
-  const canFiles = repo.provider === 'azure' && step !== 'history';
+  const canFiles = ['azure', 'bitbucket'].includes(repo.provider) && step !== 'history';
   const base = ['retry', ...(canFiles ? ['files'] : []), 'zip', ...(step === 'history' ? ['assume'] : []), 'exclude'];
   const out = (cause, title, explain, transient, fixes = base) => ({ cause, title, explain, step, stepText: STEP[step] || null, status, path, transient, fixes, message: msg });
 

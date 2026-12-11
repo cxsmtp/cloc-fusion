@@ -95,3 +95,34 @@ test('an Azure DevOps archive that will not download is read file by file', asyn
   assert.ok(report.notes.some((n) => n.id === 'assumed'));
   assert.match(report.repos[0].frequencyLabel, /assumed/);
 });
+
+test('Bitbucket Cloud is read file by file through its API (its archive host refuses pages)', async () => {
+  const provider = PROVIDERS.find((p) => p.id === 'bitbucket');
+  const repo = { fullName: 'ws/repo one', org: 'ws', name: 'repo one', provider: 'bitbucket', defaultBranch: 'main' };
+  const calls = [];
+  const api = {
+    async get(url) {
+      calls.push(url);
+      if (/\/commits\//.test(url)) return { values: [] };
+      if (/\/refs\/branches\/main$/.test(url)) return { target: { hash: 'h1' } };
+      throw new Error(`unexpected ${url}`);
+    },
+    async paginate(url, { items, next }) {
+      calls.push(url);
+      const pages = [{ values: [{ type: 'commit_directory', path: 'src' }, { type: 'commit_file', path: 'src/a b.js', size: 26 }], next: 'p2' }, { values: [{ type: 'commit_file', path: 'big.js', size: 9e6 }, { type: 'commit_file', path: 'logo.png', size: 9 }] }];
+      assert.equal(next(pages[0]), 'p2');
+      return pages.flatMap(items);
+    },
+    async download(url) {
+      calls.push(url);
+      if (/\/get\//.test(url)) throw new Error('the archive host must not be used');
+      return new Response('const a = 1;\nconst b = 2;\n');
+    },
+  };
+  const m = await measureRepo(repo, { session: { provider, api }, conn: { provider: 'bitbucket' } });
+  assert.equal(m.readVia, 'files');
+  assert.equal(m.treeFiles, 3);
+  assert.equal(m.languages.JavaScript.files, 2);
+  assert.ok(calls.includes('/repositories/ws/repo%20one/src/h1/src/a%20b.js'));
+  assert.ok(calls.some((u) => /\/src\/h1\/\?pagelen=100&max_depth=100$/.test(u)));
+});

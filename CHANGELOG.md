@@ -4,6 +4,12 @@ All notable changes to cloc-fusion. The format follows [Keep a Changelog](https:
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-11
+
+### Fixed
+- **Bitbucket Cloud in the standalone page.** Repositories failed with "Failed to fetch" while downloading the code archive. Bitbucket's archive host (bitbucket.org) answers without the CORS header a browser needs, so a page can never read it, however often it retries. The page now reads Bitbucket Cloud repositories file by file through Bitbucket's API (api.bitbucket.org), which allows pages. It lists the files 100 at a time and reads each counted file. Counts match the archive exactly. Bitbucket Data Center, the command line and the web app are unchanged.
+- *Read file by file* is also offered for Bitbucket Cloud repositories that need attention.
+
 ## [1.6.0] - 2026-12-11
 
 Scans that fix themselves, and say exactly what happened.
