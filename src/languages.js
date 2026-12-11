@@ -121,6 +121,9 @@ export const DEFAULT_EXCLUDED_DIRS = new Set([
   'site-packages', 'Pods', 'Carthage', 'DerivedData', '.terraform', '.serverless', '_build',
 ]);
 
+/** Other version-control folders: never counted when code comes from folders or archives. */
+export const VCS_DIRS = new Set(['.svn', '.hg', '.bzr', 'CVS', '_darcs', '$tf', '.tf']);
+
 // Files named as minified: excluded unless countMinified is set (then sized by the dense-file rule).
 const MINIFIED = [/\.min\.(js|css)$/i, /[.-]bundle\.js$/i];
 

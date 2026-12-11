@@ -9,7 +9,7 @@ import { DEFAULT_CONFIG_FILE, loadConfig, normalizeConfig } from '../src/config.
 import { scan, discover, reprice, VERSION } from '../src/scan.js';
 import { writeReports, consoleSummary, FORMATS } from '../src/report/index.js';
 import { gitVersion } from '../src/git.js';
-import { suggestedScans } from '../src/fusion.js';
+import { suggestedScans, frequencyLabel } from '../src/fusion.js';
 import { buildInfo, changelogReleases, compareVersions } from '../src/version.js';
 import { paint, banner, progressBar } from '../src/term.js';
 
@@ -24,6 +24,9 @@ Commands
                        pick organizations, set Fusion pricing, save the configuration
   scan                 Discover every repository, measure LOC and commits, write the reports
   list                 Discover repositories only (no cloning): what a scan would cover
+  folder <path>...     No Git? Measure folders, .zip and .tar.gz files on this computer: each is
+                       one project (--each: every folder and archive inside is one). No history, so
+                       each takes an assumed change frequency (--frequency, default monthly)
   price                Re-price an existing report with new Fusion settings (no rescan)
   ai-plan              Ask Claude for a phased Fusion onboarding plan from a report
   doctor               Check git, Node.js and every connection's sign-in
@@ -52,6 +55,9 @@ Options
   --model <id>             Claude model for ai-plan (default: claude-opus-5-5)
   --output <file>          ai-plan: where to save the plan (default: <out>/cloc-fusion-onboarding-plan.md)
   --anonymize              ai-plan: replace repository and organization names with hashes
+  --each                   folder: every folder and archive inside the given folder is a project
+  --frequency <f>          folder: assumed change frequency: weekly, 1-5-week, 2-weeks, monthly,
+                           2-months, quarterly, 6-months, yearly, dormant (default: monthly)
   --port <n>               ui: local port (default: 4747; 127.0.0.1 only)
   --no-open                ui: do not open the browser
   --quiet                  Less output
@@ -62,11 +68,13 @@ Examples
   cloc-fusion init
   cloc-fusion scan --credits-per-10k 2.5
   cloc-fusion scan --only github-github.com/acme --limit 20
+  cloc-fusion folder ./payments ./web-portal.zip
+  cloc-fusion folder /srv/code --each --frequency 2-weeks
   cloc-fusion price --input cloc-fusion-output/cloc-fusion-report.json --period-months 6 --credits-per-10k 3
   cloc-fusion ai-plan --input cloc-fusion-output/cloc-fusion-report.json
 `;
 
-const FLAGS = new Set(['no-open', 'keep-clones', 'quiet', 'anonymize', 'help', 'version', 'all', 'check', 'force']);
+const FLAGS = new Set(['no-open', 'keep-clones', 'quiet', 'anonymize', 'help', 'version', 'all', 'check', 'force', 'each']);
 
 // Text from APIs and git is printed without its control characters (no terminal escape tricks).
 const clean = (m) => String(m).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
@@ -156,7 +164,7 @@ async function main() {
   if (args.version) return console.log(VERSION);
   const cmd = args._[0];
   // The daily "newer version available" notice runs alongside long commands and is shown at the end.
-  const notice = ['scan', 'list', 'doctor', 'price', 'init'].includes(cmd) ? import('../src/update.js').then((m) => m.updateNotice()).catch(() => '') : Promise.resolve('');
+  const notice = ['scan', 'folder', 'list', 'doctor', 'price', 'init'].includes(cmd) ? import('../src/update.js').then((m) => m.updateNotice()).catch(() => '') : Promise.resolve('');
   try {
     await runCommand(cmd, args);
   } finally {
@@ -276,6 +284,35 @@ async function runCommand(cmd, args) {
     console.log(`\n  ${po.gradient('◆ Ready for Fusion')}  ${po.bold(`${report.counts.measured.toLocaleString('en-US')} repositories`)} ${po.dim('·')} ${po.bold(total)} ${po.dim(`· ${report.durationSeconds}s`)}`);
     console.log(`\n${po.dim('Reports')}\n${written.map((f) => `  ${po.accent('→')} ${f}`).join('\n')}`);
     if (report.counts.failed || report.problems.length) process.exitCode = 2;
+    return;
+  }
+
+  if (cmd === 'folder' || cmd === 'folders') {
+    const paths = args._.slice(1);
+    if (!paths.length) throw new Error('name at least one folder or archive: cloc-fusion folder <path>... (see --help)');
+    const { findProjects, scanLocal, parseFrequency } = await import('../src/local.js');
+    const frequency = parseFrequency(args.frequency);
+    // Pricing and counting rules from the configuration file when there is one, else the defaults.
+    let base;
+    try {
+      base = await loadConfig(configFile);
+    } catch (err) {
+      if (args.config || !/no configuration/.test(err.message)) throw err;
+      const { UI_DEFAULTS } = await import('../src/ui/defaults.js');
+      base = normalizeConfig({ ...UI_DEFAULTS, connections: [] });
+    }
+    const cfg = applyOptions(base, args);
+    if (!args.quiet) console.error(banner('sizing code that is not in Git'));
+    const projects = await findProjects(paths, { each: Boolean(args.each) });
+    log(`${projects.length} project${projects.length === 1 ? '' : 's'} to measure; no commit history, so each is priced as changing ${frequencyLabel(frequency).toLowerCase()} (--frequency to change)`);
+    const report = await scanLocal(cfg, projects, { frequency, log, progress: progressLine(args.quiet) });
+    const written = await writeReports(report, outDir, formats);
+    if (!args.quiet) console.log(consoleSummary(report));
+    const po = paint(process.stdout);
+    const total = report.credits.known ? `${Math.round(report.credits.total).toLocaleString('en-US')} credits` : `${report.totals.unitScans.toLocaleString('en-US')} 10K-unit scans`;
+    console.log(`\n  ${po.gradient('◆ Ready for Fusion')}  ${po.bold(`${report.counts.measured.toLocaleString('en-US')} projects`)} ${po.dim('·')} ${po.bold(total)} ${po.dim(`· ${report.durationSeconds}s`)}`);
+    console.log(`\n${po.dim('Reports')}\n${written.map((f) => `  ${po.accent('→')} ${f}`).join('\n')}`);
+    if (report.counts.failed) process.exitCode = 2;
     return;
   }
 

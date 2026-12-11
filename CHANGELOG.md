@@ -4,6 +4,27 @@ All notable changes to cloc-fusion. The format follows [Keep a Changelog](https:
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-10
+
+For customers who don't use Git.
+
+### Added
+- **Folders and zip files: code that is not in Git.** Each folder, `.zip`, `.tar.gz` or `.tgz` file is measured as one project, with the same counting rules as a repository (languages, exclusions, the dense-file rule) and version-control folders (`.svn`, `.hg`, `$tf`…) skipped. With no commit history, each project is planned at an assumed change frequency, *About once a month* (6 scans a year) unless another is picked; the report marks it as assumed and speaks of projects.
+  - **The standalone page:** *No Git? Measure folders or zip files* at the end of the Connect step. Add a folder (or a folder of projects) or archives, pick the frequency, and calculate. Files are read in the page and never uploaded. Changing the frequency after a scan reprices at once. Connections that are not signed in are left out, so folders can be scanned alone.
+  - **The command line:** `cloc-fusion folder <path>...`, with `--each` (every folder and archive inside is a project) and `--frequency` (weekly, 2-weeks, monthly, quarterly, yearly…). Works without a configuration file, using the default pricing. The report never contains the folders' location on disk.
+
+- **Why numbers may differ.** Every report explains, from its own numbers, where two figures can look inconsistent: lines of code that are estimated rather than counted (and for which repositories), the commit total over the commit window against the 90-day commits in the contributors file, one name with several email addresses (counted once per address), AI assistants or automation counted as developers (with the `bots` setting to leave them out), bots, per-repository developer counts that add up to more than the total, repositories whose authors could not be read, failed, skipped and empty repositories, and listing problems. The notes are folded at the bottom of the live estimate (web app and standalone page) and of the HTML report, listed in the Markdown report and the command-line summary, and included as `notes` in the JSON report.
+
+- **Claude is a bot by default.** Commits by Claude (`noreply@anthropic.com`) are listed in the contributors file, marked *Bot*, and no longer counted as developers.
+
+### Changed
+- **A connection folds once it is signed in**, in the web app and the standalone page, so the screen stays short. If nothing was picked to scan yet, it covers everything the sign-in can see; *Edit* opens it to narrow that down.
+- **Minimize buttons**: an open connection shows *Minimize* at the right of its header (where *Close* was) and again at the bottom of the card.
+
+### Fixed
+- The standalone page no longer shows the estimated-lines notice as a yellow warning box, which read like an error: it is now the first of the notes.
+- The standalone page's Ready check no longer shows a stray "null" line when no folders or archives are added.
+
 ## [1.4.3] - 2026-12-10
 
 A simpler screen: connect, then calculate. Every integration checked against real or faithful servers.

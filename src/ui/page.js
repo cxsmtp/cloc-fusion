@@ -65,6 +65,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .hero p{margin:0;color:var(--muted);max-width:70ch}
 .field{display:grid;gap:6px;min-width:0}
 .field>span{font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ng-head);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.notes{margin-top:14px;padding-top:12px;border-top:1px solid var(--ng-glass-line);font-size:12.5px}.notes summary{cursor:pointer;color:var(--muted);font-weight:600}.notes summary .warn{color:#d97706}.notes ol{margin:10px 0 0;padding-left:18px;display:grid;gap:10px}.notes li b{display:block;color:var(--text)}.notes li p{margin:2px 0 0;color:var(--muted)}.notes li ul{margin:4px 0 0;padding-left:16px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .warn-box{margin-top:10px;padding:10px 12px;border-radius:12px;font-size:12.5px;color:#fbbf24;background:color-mix(in srgb,#f59e0b 10%,transparent);border:1px solid color-mix(in srgb,#f59e0b 30%,transparent)}.warn-box ul{margin:6px 0 0;padding-left:18px;color:var(--text)}.warn-box li{overflow-wrap:anywhere}
 .rules-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:26px;align-items:start}.rules-grid table{width:100%}.rules-grid select{min-width:170px}
 .field small{color:var(--muted);font-size:12px}
@@ -184,6 +185,7 @@ function clientApp(boot) {
     save: 'M5 4h11l3 3v13H5zM8 4v5h7M8 20v-6h8v6',
     stop: 'M7 7h10v10H7z',
     edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
+    up: 'M6 15l6-6 6 6',
     trash: 'M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
     check: 'm5 12.5 4.5 4.5L19 7.5',
     ext: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
@@ -464,6 +466,7 @@ function clientApp(boot) {
                 tok.value = '';
                 await reloadState();
                 status[cfg.connections[i].name] = r.ok ? { state: 'ok', who: r.who, orgs: r.orgs } : { state: 'bad', error: r.error };
+                if (r.ok) signedIn(cfg.connections[i].name, r.orgs);
                 renderAll();
                 toast(r.ok ? `Signed in as ${r.who}` : r.error, !r.ok);
               } catch (err) {
@@ -528,7 +531,7 @@ function clientApp(boot) {
         st?.state === 'ok'
           ? h('button', { type: 'button', class: 'sm', title: 'Check again', onclick: () => checkOne(conn.name) }, icon('refresh'))
           : h('button', { type: 'button', class: 'primary sm', onclick: () => ((open[i] = true), renderConnections()) }, icon('key'), 'Sign in'),
-        h('button', { type: 'button', class: 'sm', 'aria-expanded': String(Boolean(open[i])), onclick: () => ((open[i] = !open[i]), renderConnections()) }, icon('edit'), open[i] ? 'Close' : 'Edit'),
+        h('button', { type: 'button', class: 'sm', 'aria-expanded': String(Boolean(open[i])), title: open[i] ? 'Minimize this connection' : 'Edit this connection', onclick: () => ((open[i] = !open[i]), renderConnections()) }, icon(open[i] ? 'up' : 'edit'), open[i] ? 'Minimize' : 'Edit'),
         h('button', { type: 'button', class: 'sm danger', title: 'Remove this connection', onclick: () => (confirm(`Remove ${conn.name}?`) && (cfg.connections.splice(i, 1), markDirty(), renderConnections())) }, icon('trash')),
       ),
     );
@@ -598,6 +601,7 @@ function clientApp(boot) {
           ),
         ),
       );
+      card.lastChild.append(h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:10px' }, h('button', { type: 'button', class: 'sm ghost', title: 'Minimize this connection', onclick: () => ((open[i] = false), renderConnections()) }, icon('up'), 'Minimize')));
     }
     return card;
   }
@@ -915,8 +919,21 @@ function clientApp(boot) {
         h('a', { class: 'btn sm', href: `/report.md?k=${boot.key}` }, 'Markdown'),
       ),
       h('div', { class: 'unit', style: 'margin-top:10px' }, `Measured ${new Date(rep.generatedAt).toLocaleString()} · cloc-fusion ${rep.version}${rep.partial ? ' · partial' : ''}`),
+      notesBox(rep.notes),
     );
     countTo(fig, known ? rep.credits.total : rep.totals.unitScans, known && rep.credits.total < 100 ? 1 : 0);
+  }
+
+  // "Why numbers may differ": folded at the bottom of the estimate; the same notes are in every report.
+  function notesBox(notes) {
+    if (!notes?.length) return '';
+    const warn = notes.filter((x) => x.level === 'warn').length;
+    return h(
+      'details',
+      { class: 'notes' },
+      h('summary', null, `Why numbers may differ · ${notes.length} note${notes.length === 1 ? '' : 's'}`, warn ? h('span', { class: 'warn' }, ` (${warn} to check)`) : null),
+      h('ol', null, notes.map((x) => h('li', null, h('b', null, x.title), h('p', null, x.detail), x.items?.length ? h('ul', null, [...x.items.slice(0, 10).map((i) => h('li', null, i)), x.items.length > 10 ? h('li', null, `…and ${x.items.length - 10} more (in the HTML and JSON reports)`) : null]) : null))),
+    );
   }
 
   // ---------- actions ----------
@@ -937,6 +954,16 @@ function clientApp(boot) {
   async function reloadState() {
     S = await api('/api/state');
     if (!dirty) cfg = clone(S.config);
+  }
+  // Signed in: fold the connection's card, unless something is still to pick. With no
+  // organizations picked, it covers everything the sign-in can see (Edit narrows it).
+  function signedIn(name, orgs) {
+    const i = cfg.connections.findIndex((c) => c.name === name);
+    const conn = cfg.connections[i];
+    if (!conn) return;
+    const has = conn.orgs === 'all' || (Array.isArray(conn.orgs) && conn.orgs.length > 0);
+    if (!has && conn.provider !== 'generic' && Array.isArray(orgs) && orgs.length) set(['connections', i, 'orgs'], 'all');
+    if (has || conn.provider === 'generic' || cfg.connections[i].orgs === 'all') open[i] = false;
   }
   async function checkOne(name) {
     status[name] = { state: 'checking' };
@@ -1009,6 +1036,7 @@ function clientApp(boot) {
       if (a.status === 'done') {
         await reloadState();
         status[a.connection] = { state: 'ok', who: a.who, orgs: a.orgs || [] };
+        signedIn(a.connection, a.orgs);
         delete auth[a.connection];
         toast(`Signed in as ${a.who}`);
         renderAll();

@@ -5,9 +5,10 @@ const DAY = 86400000;
 
 /** Contributing developers are counted over this many days (the usual licensing window). */
 export const DEV_WINDOW_DAYS = 90;
-// Automation accounts: GitHub Apps ("…[bot]"), and well-known bots and CI users. More can be
+// Automation accounts: GitHub Apps ("…[bot]"), well-known bots and CI users, and AI coding agents
+// that commit under their own address (Claude: noreply@anthropic.com). More can be
 // named in the configuration ("bots": ["svc-*", "*jenkins*"]).
-const BOT = /\[bot\]|^(dependabot|renovate|github-actions|snyk-bot|greenkeeper|azure-pipelines|gitlab-bot|semantic-release-bot|mergify|codecov|jenkins|whitesource|mend-bolt)\b|^noreply@github\.com$|^action@github\.com$/i;
+const BOT = /\[bot\]|^(dependabot|renovate|github-actions|snyk-bot|greenkeeper|azure-pipelines|gitlab-bot|semantic-release-bot|mergify|codecov|jenkins|whitesource|mend-bolt)\b|^noreply@github\.com$|^action@github\.com$|^noreply@anthropic\.com$/i;
 
 /** Is this commit author an automation account (by email or name)? */
 export const isBot = (email, name = '') => BOT.test(String(email || '').trim()) || BOT.test(String(name || '').trim());

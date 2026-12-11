@@ -6,7 +6,7 @@ import { PROVIDERS, providerOf } from '../providers/index.js';
 import { tokenPageUrl } from '../tokenpages.js';
 import { overrideMatcher, buildReport, reprice } from '../report/build.js';
 import { classifyRepos, dedupeRepos, allOrgIds } from '../discover.js';
-import { measureRepo } from './engine.js';
+import { measureRepo, measureLocalProject, projectsFromFolder } from './engine.js';
 import { pool } from '../pool.js';
 import { toHtml } from '../report/html.js';
 import { toCsv, toContributorsCsv } from '../report/csv.js';
@@ -44,6 +44,7 @@ const ICON = {
   play: 'M7 4.5v15l12-7.5z',
   stop: 'M7 7h10v10H7z',
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
+  up: 'M6 15l6-6 6 6',
   trash: 'M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   ext: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   key: 'M15 7a4 4 0 1 1-3.5 6L5 19.5V22H2v-3l7-7A4 4 0 0 1 15 7Z',
@@ -135,6 +136,8 @@ const secrets = Object.create(null); // connection name → { token, username },
 const sessions = Object.create(null); // connection name → { provider, api, who }
 const status = Object.create(null); // connection name → { state: 'checking'|'ok'|'bad', who, error, orgs }
 const open = Object.create(null);
+const locals = []; // projects picked from this computer (folders, archives): in memory only
+let localEach = false;
 let job = null; // { running, done, total, log, abort, current }
 let report = null; // the last report
 function save() {
@@ -193,11 +196,22 @@ async function signIn(conn, token, username) {
     }
     sessions[name] = { provider, api, who };
     status[name] = { state: 'ok', who };
+    // Signed in: fold the card, unless something is still to pick (which organizations to scan).
+    const hasOrgs = () => conn.orgs === 'all' || (Array.isArray(conn.orgs) && conn.orgs.length > 0);
+    const fold = () => (open[cfg.connections.indexOf(conn)] = false);
+    if (hasOrgs()) fold();
     save();
     provider
       .listOrgs(api, conn)
       .then((orgs) => {
         if (status[name]?.state === 'ok') status[name].orgs = orgs;
+        // Nothing picked yet: everything this token can see (Edit narrows it).
+        if (!hasOrgs() && orgs.length) {
+          conn.orgs = 'all';
+          save();
+          fold();
+          renderPlan();
+        }
         renderConnections();
       })
       .catch(() => {});
@@ -335,7 +349,7 @@ const renderConnections = guarded(function renderConnections() {
           h('span', { class: 'badge' }, { github: 'GH', gitlab: 'GL', azure: 'AZ', bitbucket: 'BB', 'bitbucket-server': 'BS' }[conn.provider] || 'G'),
           h('div', { style: 'flex:1;min-width:180px' }, h('div', { class: 'conn-name' }, conn.name), h('div', { class: 'conn-sub' }, `${p.label} · ${orgs}`)),
           statusPill(conn.name),
-          h('button', { type: 'button', class: 'sm', onclick: () => ((open[i] = !isOpen), renderConnections()) }, icon('edit'), isOpen ? 'Close' : 'Edit'),
+          h('button', { type: 'button', class: 'sm', 'aria-expanded': String(isOpen), title: isOpen ? 'Minimize this connection' : 'Edit this connection', onclick: () => ((open[i] = !isOpen), renderConnections()) }, icon(isOpen ? 'up' : 'edit'), isOpen ? 'Minimize' : 'Edit'),
           h('button', { type: 'button', class: 'sm danger', 'aria-label': 'Remove connection', onclick: () => (signOut(conn), cfg.connections.splice(i, 1), save(), renderConnections(), renderPlan()) }, icon('trash')),
         ),
         isOpen
@@ -353,6 +367,7 @@ const renderConnections = guarded(function renderConnections() {
                   renameConnection(i, v);
                   renderConnections();
                 } })), needsAddress(conn) ? null : field('API address', h('input', { type: 'url', value: conn.apiUrl || '', placeholder: p.defaultApiUrl || 'https://bitbucket.example.com', onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined))), renderConnections()) }), p.apiUrlHint))),
+              h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:10px' }, h('button', { type: 'button', class: 'sm ghost', title: 'Minimize this connection', onclick: () => ((open[i] = false), renderConnections()) }, icon('up'), 'Minimize')),
             )
           : null,
       );
@@ -375,6 +390,64 @@ const renderConnections = guarded(function renderConnections() {
   );
   if (refocus) box.querySelector(`[data-focus="${refocus}"]`)?.focus();
 });
+
+// ---------- code that is not in Git ----------
+const LOCAL_ARCHIVE = /\.(zip|tar\.gz|tgz)$/i;
+const localFrequency = () => (FREQUENCIES.some((f) => f.id === cfg.localFrequency) ? cfg.localFrequency : 'month');
+function addLocal(projects) {
+  const taken = new Set(locals.map((p) => p.name));
+  for (const p of projects) {
+    let name = p.name;
+    for (let n = 2; taken.has(name); n++) name = `${p.name} (${n})`;
+    taken.add(name);
+    locals.push({ ...p, name });
+  }
+  renderLocal();
+  renderPlan();
+}
+const renderLocal = guarded(function renderLocal() {
+  const box = $('#local');
+  if (!box) return;
+  const folder = h('input', { type: 'file', webkitdirectory: '', multiple: '', hidden: true, onchange: (e) => {
+    const found = projectsFromFolder(e.target.files, { each: localEach });
+    if (!found.length) toast(localEach ? 'No folders or archives inside that folder' : 'That folder is empty', true);
+    addLocal(found);
+    e.target.value = '';
+  } });
+  const archives = h('input', { type: 'file', multiple: '', accept: '.zip,.tgz,.gz', hidden: true, onchange: (e) => {
+    const files = [...e.target.files].filter((f) => LOCAL_ARCHIVE.test(f.name));
+    if (files.length < e.target.files.length) toast('Only .zip, .tar.gz and .tgz files are read', true);
+    addLocal(files.map((file) => ({ kind: /\.zip$/i.test(file.name) ? 'zip' : 'tgz', name: file.name.replace(LOCAL_ARCHIVE, ''), org: 'folders', file })));
+    e.target.value = '';
+  } });
+  const bytes = (n) => (n < 1048576 ? `${fmt(Math.max(1, Math.round(n / 1024)))} KB` : `${fmt(n / 1048576, 1)} MB`);
+  const size = (p) => (p.kind === 'dir' ? `${fmt(p.files.length)} files` : `${bytes(p.file.size)} ${p.kind === 'zip' ? 'zip' : 'tar.gz'}`);
+  box.replaceChildren(
+    h('details', { class: 'more local', open: locals.length > 0 || cfg.connections.length === 0 },
+      h('summary', null, h('b', null, 'No Git? '), 'Measure folders or zip files from this computer'),
+      h('p', { class: 'lede', style: 'margin-top:10px' }, 'For code kept outside Git, or exported from SVN, TFVC, Perforce or a file share. Each folder or archive is one project. Files are read in this page only: nothing is uploaded. There is no commit history, so each project is planned at the change frequency you pick below.'),
+      h('div', { class: 'row', style: 'flex-wrap:wrap;gap:10px' },
+        h('button', { type: 'button', onclick: () => folder.click() }, icon('plus'), 'Add a folder'),
+        h('button', { type: 'button', onclick: () => archives.click() }, icon('plus'), 'Add .zip or .tar.gz files'),
+        h('label', { class: 'toggle', title: 'Pick one folder that holds many projects' }, h('input', { type: 'checkbox', checked: localEach, onchange: (e) => (localEach = e.target.checked) }), 'Each folder or archive inside the folder I pick is its own project'),
+        folder,
+        archives,
+      ),
+      field('Assumed change frequency', h('select', { onchange: (e) => (set(['localFrequency'], e.target.value), repriceLocal()) }, FREQUENCIES.map((f) => h('option', { value: f.id, selected: f.id === localFrequency() }, `${f.label} (${suggestedScans(f.id, cfg.fusion.periodMonths)} scans)`))), 'How often this code changes sets how often Fusion scans it.'),
+      locals.length
+        ? h('ul', { class: 'local-list' }, locals.map((p, i) => h('li', null, h('span', null, p.org === 'folders' ? p.name : `${p.org}/${p.name}`), h('small', { class: 'muted' }, ` ${size(p)}`), h('button', { type: 'button', class: 'sm danger', 'aria-label': `Remove ${p.name}`, onclick: () => (locals.splice(i, 1), renderLocal(), renderPlan()) }, icon('trash')))))
+        : null,
+    ),
+  );
+});
+/** A new assumed frequency applies to the last report at once, without reading the files again. */
+function repriceLocal() {
+  if (report && !job?.running) {
+    const f = localFrequency();
+    report = { ...report, repos: report.repos.map((r) => (r.engine === 'local' ? { ...r, assumedFrequency: f } : r)) };
+    repriceNow();
+  }
+}
 
 // ---------- pricing ----------
 function freqGrid({ f, frequencies, suggestedOf, reposOf, modelOptions, changed, reset }) {
@@ -566,7 +639,10 @@ async function runScan(limit) {
   const overrideFor = overrideMatcher(cfg);
   for (const conn of cfg.connections) {
     const session = sessions[conn.name];
-    if (!session) continue;
+    if (!session) {
+      if (locals.length) log(`${conn.name}: not signed in, left out`);
+      continue;
+    }
     let orgs = conn.orgs;
     try {
       if (orgs === 'all' || !Array.isArray(orgs) || !orgs.length) orgs = allOrgIds(await session.provider.listOrgs(session.api, conn), conn);
@@ -586,6 +662,15 @@ async function runScan(limit) {
       }
     });
   }
+  // Folders and archives picked from this computer: one project each, at the assumed frequency.
+  const localFiles = new Map();
+  for (const p of locals) {
+    const repo = { connection: 'folders', provider: 'local', org: p.org, name: p.name, fullName: p.org === 'folders' ? p.name : `${p.org}/${p.name}` };
+    const o = overrideFor(repo);
+    found.push({ ...repo, skip: o.exclude ? 'excluded by override' : null, criticality: o.criticality ?? null, scansOverride: o.scans ?? null, modelOverride: o.model ?? null, locOverride: o.loc ?? null });
+    localFiles.set(keyOf(repo), p);
+  }
+  if (locals.length) log(`folders: ${locals.length} project${locals.length === 1 ? '' : 's'} from this computer`);
   let repos = dedupeRepos(found);
   let toMeasure = repos.filter((r) => !r.skip);
   if (limit > 0 && toMeasure.length > limit) {
@@ -603,7 +688,9 @@ async function runScan(limit) {
     const session = sessions[repo.connection];
     job.current = repo.fullName;
     try {
-      const m = await measureRepo(repo, { ...opts, session, conn: cfg.connections.find((c) => c.name === repo.connection) });
+      const m = localFiles.has(keyOf(repo))
+        ? await measureLocalProject(localFiles.get(keyOf(repo)), { ...opts, frequency: localFrequency() })
+        : await measureRepo(repo, { ...opts, session, conn: cfg.connections.find((c) => c.name === repo.connection) });
       results.set(keyOf(repo), { ...repo, ...m, analyzedAt: new Date().toISOString() });
       if (m.locEstimated) job.estimated++;
     } catch (err) {
@@ -630,6 +717,8 @@ function repriceNow() {
 
 // ---------- the side column ----------
 const allSignedIn = () => cfg.connections.length > 0 && cfg.connections.every((c) => status[c.name]?.state === 'ok');
+// Ready to scan: every connection signed in, or folders picked (connections not signed in are left out).
+const canScan = () => allSignedIn() || (locals.length > 0 && !job?.running);
 function renderPlan() {
   const box = $('#plan');
   const ok = cfg.connections.filter((c) => status[c.name]?.state === 'ok').length;
@@ -638,14 +727,15 @@ function renderPlan() {
   const running = job?.running;
   box.replaceChildren(
     h('div', { class: 'eyebrow' }, 'Ready check'),
-    h('div', { class: `check${allSignedIn() ? ' ok' : ''}` }, h('i', null, allSignedIn() ? '✓' : '1'), `${ok} of ${cfg.connections.length} connection${cfg.connections.length === 1 ? '' : 's'} signed in`),
+    cfg.connections.length || !locals.length ? h('div', { class: `check${allSignedIn() ? ' ok' : ''}` }, h('i', null, allSignedIn() ? '✓' : '1'), `${ok} of ${cfg.connections.length} connection${cfg.connections.length === 1 ? '' : 's'} signed in`) : '', // replaceChildren would print null
+    locals.length ? h('div', { class: 'check ok' }, h('i', null, '✓'), `${locals.length} project${locals.length === 1 ? '' : 's'} from folders or archives`) : '',
     h('div', { class: `check${priced ? ' ok' : ''}` }, h('i', null, priced ? '✓' : '2'), priced ? 'Fusion pricing set' : 'Set credits per 10K LOC'),
     h(
       'div',
       { style: 'display:grid;gap:10px;margin-top:14px' },
       running
         ? h('button', { type: 'button', class: 'big danger', onclick: () => (job.abort.abort(), toast('Stopping after the repositories in progress…')) }, icon('stop'), 'Stop the scan')
-        : h('button', { type: 'button', class: 'golden big', disabled: !allSignedIn(), title: allSignedIn() ? '' : 'Sign in to every connection first', onclick: () => runScan(Number(limit.value) || 0).catch((err) => ((job.running = false), toast(err.message, true), renderPlan())) }, icon('play'), 'Calculate Fusion credits'),
+        : h('button', { type: 'button', class: 'golden big', disabled: !canScan(), title: canScan() ? '' : 'Sign in to every connection, or add folders or zip files, first', onclick: () => runScan(Number(limit.value) || 0).catch((err) => ((job.running = false), toast(err.message, true), renderPlan())) }, icon('play'), 'Calculate Fusion credits'),
       running ? null : h('div', { class: 'row', style: 'justify-content:center' }, h('span', { class: 'unit' }, 'Try with the first'), limit, h('span', { class: 'unit' }, 'repositories')),
     ),
   );
@@ -679,12 +769,14 @@ function renderEstimate() {
   const r = report;
   const known = r.credits.known;
   const name = `cloc-fusion-report-${r.generatedAt.slice(0, 10)}`;
+  // Folders and archives only: projects, and no history to show.
+  const onlyLocal = r.repos.length > 0 && r.repos.every((x) => x.engine === 'local' || x.provider === 'local');
   box.replaceChildren(
     h('div', { class: 'eyebrow' }, 'Live estimate'),
     h('div', { class: 'big-figure', style: 'margin:10px 0 4px' }, known ? fmt(r.credits.total, r.credits.total < 100 ? 1 : 0) : fmt(r.totals.unitScans)),
     h('div', { class: 'unit' }, known ? `Fusion credits · ${r.settings.fusion.periodMonths} months · ${fmt(r.credits.bundles)} bundle${r.credits.bundles === 1 ? '' : 's'}` : '10K-unit Fusion scans (set credits per 10K LOC)'),
-    h('div', { class: 'tiles', style: 'margin-top:14px' }, h('div', { class: 'tile' }, h('span', null, 'Repositories'), h('b', null, fmt(r.counts.measured))), h('div', { class: 'tile' }, h('span', null, 'Lines of code'), h('b', null, fmt(r.totals.lines))), h('div', { class: 'tile' }, h('span', null, 'Fusion scans'), h('b', null, fmt(r.totals.scans))), h('div', { class: 'tile' }, h('span', null, 'Commits'), h('b', null, fmt(r.totals.commits))), h('div', { class: 'tile', style: 'grid-column:1/-1', title: 'Unique across repositories, bots excluded' }, h('span', null, 'Contributing developers · last 90 days'), h('b', null, fmt(r.developers?.total)))),
-    r.estimatedRepos ? h('div', { class: 'warn-box' }, `Lines of code for ${fmt(r.estimatedRepos)} repositor${r.estimatedRepos === 1 ? 'y are' : 'ies are'} estimated from GitHub's language statistics, because GitHub does not let a page opened from disk download its archives. For exact counts, run the cloc-fusion app on those repositories.`) : '', // replaceChildren would print null
+    h('div', { class: 'tiles', style: 'margin-top:14px' }, h('div', { class: 'tile' }, h('span', null, onlyLocal ? 'Projects' : 'Repositories'), h('b', null, fmt(r.counts.measured))), h('div', { class: 'tile' }, h('span', null, 'Lines of code'), h('b', null, fmt(r.totals.lines))), h('div', { class: 'tile', style: onlyLocal ? 'grid-column:1/-1' : null }, h('span', null, 'Fusion scans'), h('b', null, fmt(r.totals.scans))), onlyLocal ? null : h('div', { class: 'tile' }, h('span', null, 'Commits'), h('b', null, fmt(r.totals.commits))), onlyLocal ? null : h('div', { class: 'tile', style: 'grid-column:1/-1', title: 'Unique across repositories, bots excluded' }, h('span', null, 'Contributing developers · last 90 days'), h('b', null, fmt(r.developers?.total)))),
+    // The estimate is not an error: it and every other difference are explained in the notes below.
     h(
       'div',
       { class: 'row', style: 'margin-top:14px' },
@@ -695,6 +787,18 @@ function renderEstimate() {
       h('button', { type: 'button', class: 'sm', onclick: () => download(`${name}.json`, JSON.stringify(report, null, 2), 'application/json') }, 'JSON'),
     ),
     h('div', { class: 'unit', style: 'margin-top:10px' }, `Measured ${new Date(r.generatedAt).toLocaleString()} · cloc-fusion ${r.version}${r.partial ? ' · partial' : ''}`),
+    notesBox(r.notes),
+  );
+}
+// "Why numbers may differ": folded at the bottom of the estimate; the same notes are in every report.
+function notesBox(notes) {
+  if (!notes?.length) return '';
+  const warn = notes.filter((x) => x.level === 'warn').length;
+  return h(
+    'details',
+    { class: 'notes' },
+    h('summary', null, `Why numbers may differ · ${notes.length} note${notes.length === 1 ? '' : 's'}`, warn ? h('span', { class: 'warn' }, ` (${warn} to check)`) : null),
+    h('ol', null, notes.map((x) => h('li', null, h('b', null, x.title), h('p', null, x.detail), x.items?.length ? h('ul', null, [...x.items.slice(0, 10).map((i) => h('li', null, i)), x.items.length > 10 ? h('li', null, `…and ${x.items.length - 10} more (in the HTML and JSON reports)`) : null]) : null))),
   );
 }
 function openReport() {
@@ -705,6 +809,7 @@ function openReport() {
 }
 function renderAll() {
   renderConnections();
+  renderLocal();
   renderPricing();
   renderSettings();
   renderOverrides();
