@@ -12,7 +12,7 @@ import { reportNotes } from './notes.js';
 /** A figure that counts up when shown (the final value is in the markup, so it reads without script). */
 const count = (value, digits = 0) => (Number.isFinite(Number(value)) ? `<span class="count" data-to="${Number(value)}" data-digits="${digits}">${num(value, digits)}</span>` : '—');
 
-const tile = (label, value, note = '', icon = '', id = '') => `<div class="tile reveal"${id ? ` id="${id}"` : ''}>${icon ? `<div class="tile-icon" aria-hidden="true">${icon}</div>` : ''}<div class="tile-label">${esc(label)}</div><div class="tile-value">${value}</div>${note ? `<div class="tile-note">${note}</div>` : ''}</div>`;
+const tile = (label, value, note = '', icon = '', id = '', help = '') => `<div class="tile reveal"${id ? ` id="${id}"` : ''}${help ? ` title="${esc(help)}"` : ''}>${icon ? `<div class="tile-icon" aria-hidden="true">${icon}</div>` : ''}<div class="tile-label">${esc(label)}</div><div class="tile-value">${value}</div>${note ? `<div class="tile-note">${note}</div>` : ''}</div>`;
 
 const ICONS = {
   repo: '<svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2V5Z"/><path d="M4 19a2 2 0 0 1 2-2h12"/></svg>',
@@ -26,6 +26,9 @@ const ICONS = {
   download: '<svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>',
   print: '<svg viewBox="0 0 24 24"><path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5a1 1 0 0 1-1 1h-2M7 14h10v6H7z"/></svg>',
 };
+
+/** The Fusion scans tile's note: the scans over the period, weighed by size for pricing. */
+export const scanNote = (unitScans, months) => `Over ${num(months)} months · priced as ${num(unitScans)} block-scans (each scan × its repository's blocks)`;
 
 /** "Why numbers may differ": small, folded, at the bottom of the report. */
 function notesHtml(notes) {
@@ -117,7 +120,7 @@ export function toHtml(report) {
 
   const heroFigure = priced
     ? `<div class="hero-figure">${count(c.total, digits(c.total))}</div><div class="hero-unit">Fusion credits · ${num(f.periodMonths)} months</div>`
-    : `<div class="hero-figure">${count(t.unitScans)}</div><div class="hero-unit">10K-unit Fusion scans · ${num(f.periodMonths)} months</div>`;
+    : `<div class="hero-figure">${count(t.unitScans)}</div><div class="hero-unit">Fusion scans weighed by size (scans of 10,000 lines) · ${num(f.periodMonths)} months · set credits per 10K LOC to price them</div>`;
   const heroPills = priced
     ? `<span class="pill glow">${num(c.bundles)} bundle${c.bundles === 1 ? '' : 's'} of ${num(c.settings.bundleCredits)}</span>${c.settings.extraPercent ? `<span class="pill">incl. ${num(c.settings.extraPercent, 2)}% headroom</span>` : ''}`
     : '<span class="pill warn-pill">Set credits per 10K LOC to price the plan</span>';
@@ -366,17 +369,17 @@ ${local ? `<p>${num(t.lines)} lines of code in ${num(k.measured)} ${k.measured =
 
 <section class="tiles">
 ${tile(local ? 'Projects' : 'Repositories', count(k.measured), `${num(k.discovered)} found · ${num(k.skipped)} skipped${k.failed ? ` · <span class="bad">${num(k.failed)} failed</span>` : ''}`, ICONS.repo)}
-${tile('Lines of code', count(t.lines), `${num(t.units)} × 10K units, each repository rounded up`, ICONS.code)}
+${tile('Lines of code', count(t.lines), `Priced as ${num(t.units)} blocks of 10,000 lines · each repository rounded up`, ICONS.code, '', 'Fusion credits are counted per 10,000 lines of code (a 10K unit). Each repository is rounded up on its own: 25,000 lines is 3 blocks, 800 lines is 1.')}
 ${local ? '' : `${tile('Commits in window', count(t.commits), `${num(weekly, 1)} a week across the estate`, ICONS.pulse)}
 `}${local ? '' : tile('Developers · 90 days', count(dev.total), `Unique across repositories · ${num(dev.bots || 0)} bot${dev.bots === 1 ? '' : 's'} listed separately${devNote}`, ICONS.people, 'tile-devs')}
-${tile('Fusion scans', count(t.scans), `${num(t.unitScans)} 10K-unit scans over ${num(f.periodMonths)} months`, ICONS.scan, 'tile-scans')}
+${tile('Fusion scans', count(t.scans), `${scanNote(t.unitScans, f.periodMonths)}`, ICONS.scan, 'tile-scans', 'Scans counts each repository scan once. Credits weigh each scan by the repository\'s size in 10,000-line blocks: a 25,000-line repository (3 blocks) scanned 26 times is 3 × 26 = 78 block-scans.')}
 ${tile('Fusion credits', priced ? count(c.total, digits(c.total)) : '—', priced ? `${num(c.bundles)} bundle${c.bundles === 1 ? '' : 's'} of ${num(c.settings.bundleCredits)}` : '<span class="warn">Set credits per 10K LOC</span>', ICONS.spark, 'tile-credits')}
 </section>
 
 ${tuneSection(ICONS)}
 
 <h2 class="reveal">Fusion cadence <span class="n-chip">by change frequency</span></h2>
-<p class="lede reveal">Every commit to the default branch runs a pipeline, so commit frequency sets the scan frequency. More than 5 commits a week means one Fusion scan a week, 1 to 5 means one every 2 weeks, and so on: the same rules as the Cx Credits Calculator. Credits = 10K units × Fusion scans × the model's credits per 10K LOC.${hasLocal ? ' Projects read from folders or archives have no commits: each is placed at the change frequency assumed for it.' : ''}</p>
+<p class="lede reveal">Every commit to the default branch runs a pipeline, so commit frequency sets the scan frequency. More than 5 commits a week means one Fusion scan a week, 1 to 5 means one every 2 weeks, and so on: the same rules as the Cx Credits Calculator. Credits = the repository's size in blocks of 10,000 lines (rounded up) × its Fusion scans × the model's credits per 10,000 lines.${hasLocal ? ' Projects read from folders or archives have no commits: each is placed at the change frequency assumed for it.' : ''}</p>
 <div class="glass panel reveal" id="cadence">${cadence}</div>
 
 <div class="grid2">
@@ -384,7 +387,7 @@ ${tuneSection(ICONS)}
 <thead><tr><th>Connection</th><th>Organization</th><th class="n">Repos</th><th class="n">Measured</th><th class="n">LOC</th><th class="n">Commits</th><th class="n" title="Contributing developers in the last 90 days, unique in the organization">Devs (90 d)</th><th class="n">Scans</th><th class="n">Credits</th></tr></thead>
 <tbody id="org-body">${orgRows || '<tr><td colspan="9">None</td></tr>'}</tbody></table></div>
 <h2 class="reveal">Fusion models</h2><div class="glass table-wrap reveal"><table>
-<thead><tr><th>Model</th><th class="n">Credits / 10K LOC</th><th class="n">Repos</th><th class="n">10K-unit scans</th><th class="n">Credits</th></tr></thead>
+<thead><tr><th>Model</th><th class="n">Credits / 10K LOC</th><th class="n">Repos</th><th class="n" title="Each scan weighed by the repository's size in blocks of 10,000 lines">Scans × 10K-line blocks</th><th class="n">Credits</th></tr></thead>
 <tbody id="model-body">${modelRows || '<tr><td colspan="5"><span class="warn">No Fusion model yet: add one with its credits per 10K LOC (cloc-fusion price --credits-per-10k N).</span></td></tr>'}</tbody></table></div></div>
 <div><h2 class="reveal">Languages <span class="n-chip">${num(langs.length)}</span></h2><div class="glass panel reveal" id="langs">${langRows || '<div class="lang">None</div>'}</div></div>
 </div>
@@ -399,7 +402,7 @@ ${tuneSection(ICONS)}
 </div>
 <div class="glass table-wrap reveal" style="max-height:78vh"><table id="repos">
 <thead><tr>
-<th data-k="n">Repository</th><th data-k="o">Organization</th><th data-k="fr">Change frequency</th><th class="n" data-k="sc">Fusion scans</th><th data-k="md">Model</th><th class="n" data-k="cd">Credits</th><th class="n" data-k="loc">LOC</th><th class="n" data-k="un">10K units</th><th class="n" data-k="cm">Commits</th><th class="n" data-k="dv" title="Contributing developers in the last 90 days">Devs (90 d)</th><th class="n" data-k="cw">Per week</th><th data-k="w">Last 52 weeks</th><th class="n" data-k="au">Authors</th><th data-k="lc">Last commit</th><th data-k="lg">Language</th><th data-k="st">Status</th>
+<th data-k="n">Repository</th><th data-k="o">Organization</th><th data-k="fr">Change frequency</th><th class="n" data-k="sc">Fusion scans</th><th data-k="md">Model</th><th class="n" data-k="cd">Credits</th><th class="n" data-k="loc">LOC</th><th class="n" data-k="un" title="The repository's size in blocks of 10,000 lines, rounded up">10K-line blocks</th><th class="n" data-k="cm">Commits</th><th class="n" data-k="dv" title="Contributing developers in the last 90 days">Devs (90 d)</th><th class="n" data-k="cw">Per week</th><th data-k="w">Last 52 weeks</th><th class="n" data-k="au">Authors</th><th data-k="lc">Last commit</th><th data-k="lg">Language</th><th data-k="st">Status</th>
 </tr></thead><tbody></tbody></table></div>
 <div class="more"><button type="button" id="more" hidden>Show more</button><button type="button" id="all" hidden>Show all</button></div>
 

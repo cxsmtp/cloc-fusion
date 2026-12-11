@@ -187,7 +187,7 @@ export function tuner(ctx) {
     setHtml('hero-pills', e.priced
       ? '<span class="pill glow">' + fmt(e.bundles) + ' bundle' + (e.bundles === 1 ? '' : 's') + ' of ' + fmt(e.bundle) + '</span>' + (e.extra ? '<span class="pill">incl. ' + fmt(e.extra, 2) + '% headroom</span>' : '')
       : '<span class="pill warn-pill">Set credits per 10K LOC to price the plan</span>');
-    setHtml('tile-scans', '<div class="tile-label">Fusion scans</div><div class="tile-value">' + fmt(s.scans) + '</div><div class="tile-note">' + fmt(s.unitScans) + ' 10K-unit scans over ' + fmt(S.period) + ' months</div>');
+    setHtml('tile-scans', '<div class="tile-label">Fusion scans</div><div class="tile-value">' + fmt(s.scans) + '</div><div class="tile-note">Over ' + fmt(S.period) + ' months · priced as ' + fmt(s.unitScans) + ' block-scans (each scan × its repository\'s blocks)</div>');
     setHtml('tile-credits', '<div class="tile-label">Fusion credits</div><div class="tile-value">' + (e.priced ? fmt(e.total, digits(e.total)) : '—') + '</div><div class="tile-note">' + (e.priced ? fmt(e.bundles) + ' bundle' + (e.bundles === 1 ? '' : 's') + ' of ' + fmt(e.bundle) : '<span class="warn">Set credits per 10K LOC</span>') + '</div>');
     var step = D.getElementById('step-ready');
     if (step) step.textContent = e.priced ? fmt(e.total, digits(e.total)) + ' credits' : 'awaiting pricing';

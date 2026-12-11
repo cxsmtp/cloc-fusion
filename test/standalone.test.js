@@ -57,31 +57,78 @@ test('browser engine measures like the API engine (same lines and commits)', asy
   }
 });
 
-test('browser engine: when GitHub refuses the archive, lines are estimated and marked so', async () => {
+test('browser engine: GitHub is counted exactly through the API; estimated only when the hourly limit would not allow it', async () => {
   const provider = providerOf('github');
-  const calls = [];
-  const api = {
-    download: async () => {
-      throw new HttpError('GitHub: could not reach codeload.github.com (Failed to fetch)');
-    },
-    get: async (path) => (calls.push(path), path.endsWith('/languages') ? { JavaScript: 45000, HTML: 4500, JSON: 90000, Unknown: 999 } : null),
-    paginate: async () => [],
+  const files = [
+    { path: 'src/app.js', type: 'blob', sha: 's1', size: 27 },
+    { path: 'src/big.js', type: 'blob', sha: 's2', size: 9e6 },
+    { path: 'docs', type: 'tree', sha: 't2' },
+    { path: 'logo.png', type: 'blob', sha: 's3', size: 10 },
+  ];
+  const text = 'const a = 1;\nconst b = 2;\n';
+  const make = ({ graphql = 'ok', truncated = false } = {}) => {
+    const calls = [];
+    const api = {
+      url: (p) => `https://api.github.com${p}`,
+      download: async (path, opts) => (calls.push(['rest', path, opts?.accept]), new Response(text)),
+      get: async (path, opts) => {
+        calls.push(['get', path]);
+        if (path.includes('/git/trees/main?recursive=1')) return { truncated, tree: files };
+        if (path.endsWith('/languages')) return { JavaScript: 45000, HTML: 4500, JSON: 90000 };
+        if (path === 'https://api.github.com/graphql') {
+          if (graphql === 'refused') throw Object.assign(new HttpError('GitHub: POST /graphql → HTTP 403'), { status: 403 });
+          assert.match(opts.body.query, /f0:object\(expression:\$e0\)/);
+          assert.equal(opts.body.variables.e0, 'main:src/app.js');
+          return { data: { rateLimit: { remaining: graphql === 'low' ? 10 : 4990, resetAt: '2026-12-11T10:00:00Z' }, repository: { f0: { isBinary: false, isTruncated: false, text } } } };
+        }
+        return null;
+      },
+      paginate: async () => [],
+    };
+    return { api, calls };
   };
-  const session = { provider, api };
   const repo = { fullName: 'acme/web', defaultBranch: 'main' };
-  const m = await measureRepo(repo, { session, conn: { provider: 'github' } });
-  assert.equal(m.locEstimated, true);
-  assert.equal(m.engine, 'estimate');
-  assert.equal(m.loc, Math.round(45000 / BYTES_PER_LINE) + Math.round(4500 / BYTES_PER_LINE)); // code + markup; JSON is data
-  assert.equal(session.archiveBlocked, true);
-  // Later repositories skip the refused download.
-  await measureRepo({ ...repo, fullName: 'acme/api' }, { session, conn: { provider: 'github' } });
-  assert.ok(calls.includes('/repos/acme/api/languages'));
+  const conn = { provider: 'github' };
+
+  // GraphQL: 100 files a request; a file over the size limit is counted by its size, unread.
+  let { api, calls } = make();
+  let session = { provider, api };
+  const m = await measureRepo(repo, { session, conn });
+  assert.equal(m.locEstimated, false);
+  assert.equal(m.readVia, 'files');
+  assert.equal(m.code, 2 + Math.ceil(9e6 / 40));
+  assert.equal(calls.filter((c) => c[0] === 'rest').length, 0);
+  assert.equal(session.graphqlLeft, 4990);
+
+  // GraphQL refused: each file through REST, raw.
+  ({ api, calls } = make({ graphql: 'refused' }));
+  session = { provider, api };
+  const r = await measureRepo(repo, { session, conn });
+  assert.equal(r.code, 2 + Math.ceil(9e6 / 40)); // the refused attempt counted nothing twice
+  assert.deepEqual(calls.filter((c) => c[0] === 'rest'), [['rest', '/repos/acme/web/git/blobs/s1', 'application/vnd.github.raw']]);
+  assert.equal(session.noGraphql, true);
+
+  // The hourly limit nearly used up: estimated from the language statistics, with the reason.
+  ({ api, calls } = make({ graphql: 'low' }));
+  session = { provider, api, graphqlLeft: 10 };
+  const e = await measureRepo(repo, { session, conn });
+  assert.equal(e.locEstimated, true);
+  assert.equal(e.engine, 'estimate');
+  assert.equal(e.loc, Math.round(45000 / BYTES_PER_LINE) + Math.round(4500 / BYTES_PER_LINE)); // code + markup; JSON is data
+  assert.match(e.estimateReason, /hourly API limit/);
+
+  // Too many files to list in one go: estimated too.
+  ({ api } = make({ truncated: true }));
+  const t = await measureRepo(repo, { session: { provider, api }, conn });
+  assert.equal(t.locEstimated, true);
+  assert.match(t.estimateReason, /100,000 files/);
+
   const est = await estimateFromLanguages(api, repo, { countCategories: ['code'] });
   assert.equal(est.loc, 1000);
   assert.equal(est.mainLanguage, 'JavaScript');
-  // Other platforms allow their archives: a failure there is an error, not an estimate.
-  await assert.rejects(measureRepo({ ...repo, project: 'P', name: 'web' }, { session: { provider: providerOf('bitbucket-server'), api }, conn: { provider: 'bitbucket-server', apiUrl: 'https://bitbucket.acme.test' } }), /could not reach/);
+  // Platforms whose archives a page may read: a failure there is an error, not an estimate.
+  const refused = { ...api, download: async () => Promise.reject(new HttpError('could not reach bitbucket.acme.test (Failed to fetch)')) };
+  await assert.rejects(measureRepo({ ...repo, project: 'P', name: 'web' }, { session: { provider: providerOf('bitbucket-server'), api: refused }, conn: { provider: 'bitbucket-server', apiUrl: 'https://bitbucket.acme.test' } }), /could not reach/);
 });
 
 test('browser engine: GitLab is read file by file (its archive endpoint refuses browsers), lines exact', async () => {

@@ -151,6 +151,11 @@ export function selectFiles(entries, options = {}) {
 /** Accumulates per-language and per-category totals as files are counted. */
 export class LocTally {
   constructor() {
+    this.reset();
+  }
+
+  /** Start again from nothing. */
+  reset() {
     this.languages = Object.create(null);
     this.files = 0;
   }

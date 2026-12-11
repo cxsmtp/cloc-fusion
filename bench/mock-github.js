@@ -54,7 +54,9 @@ export async function startMockGitHub({ orgs = 2, reposPerOrg = 3, personalRepos
   ];
   const now = Date.now();
   const tarballs = PROFILES.map((p, i) => gzipSync(tar(repoFiles(`acme-repo-p${i}`, p.files, p.lines))));
-  const stats = { requests: 0, faults: 0, tokenLeaks: 0, unauthorized: 0 };
+  // The same files for the API's tree, blobs and GraphQL (paths without the archive's top folder).
+  const filesOf = PROFILES.map((p, i) => repoFiles('', p.files, p.lines).map((f, k) => ({ path: f.path.slice(1), content: f.content, sha: `p${i}f${k}` })));
+  const stats = { requests: 0, faults: 0, tokenLeaks: 0, unauthorized: 0, graphql: 0, blobs: 0 };
   const profileOf = (o, i) => PROFILES[(o * reposPerOrg + i) % PROFILES.length];
   // Repositories are owned by org<n>, or by the signed-in user "bench" (personal: index orgs).
   const ownerIndex = (owner) => (owner === 'bench' ? orgs : Number(owner.slice(3)));
@@ -154,6 +156,30 @@ export async function startMockGitHub({ orgs = 2, reposPerOrg = 3, personalRepos
     if ((m = p.match(/^\/repos\/(org\d+|bench)\/repo(\d+)\/languages$/))) {
       const prof = profileOf(ownerIndex(m[1]), Number(m[2]));
       return res.end(JSON.stringify({ JavaScript: prof.files * prof.lines * 45, Markdown: 400 }));
+    }
+    if ((m = p.match(/^\/repos\/(org\d+|bench)\/repo(\d+)\/git\/trees\/main$/))) {
+      const files = filesOf[PROFILES.indexOf(profileOf(ownerIndex(m[1]), Number(m[2])))];
+      return res.end(JSON.stringify({ sha: 't', truncated: false, tree: files.map((f) => ({ path: f.path, type: 'blob', sha: f.sha, size: Buffer.byteLength(f.content) })) }));
+    }
+    if ((m = p.match(/^\/repos\/(org\d+|bench)\/repo(\d+)\/git\/blobs\/(p\d+f\d+)$/))) {
+      stats.blobs++;
+      const f = filesOf.flat().find((x) => x.sha === m[3]);
+      return res.end(f.content);
+    }
+    if (p === '/graphql' && req.method === 'POST') {
+      stats.graphql++;
+      let body = '';
+      for await (const c of req) body += c;
+      const { variables } = JSON.parse(body);
+      const owner = variables.o;
+      const idx = PROFILES.indexOf(profileOf(ownerIndex(owner), Number(variables.n.slice(4))));
+      const repository = {};
+      for (const [k, v] of Object.entries(variables)) {
+        if (!/^e\d+$/.test(k)) continue;
+        const f = filesOf[idx].find((x) => `main:${x.path}` === v);
+        repository[`f${k.slice(1)}`] = f ? { byteSize: Buffer.byteLength(f.content), isBinary: false, isTruncated: false, text: f.content } : null;
+      }
+      return res.end(JSON.stringify({ data: { rateLimit: { remaining: 4999, resetAt: new Date(Date.now() + 3600000).toISOString() }, repository } }));
     }
     if ((m = p.match(/^\/repos\/(org\d+|bench)\/repo(\d+)\/tarball\/main$/))) {
       const idx = PROFILES.indexOf(profileOf(ownerIndex(m[1]), Number(m[2])));
