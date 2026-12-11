@@ -13,6 +13,13 @@ For customers who don't use Git.
   - **The standalone page:** *No Git? Measure folders or zip files* at the end of the Connect step. Add a folder (or a folder of projects) or archives, pick the frequency, and calculate. Files are read in the page and never uploaded. Changing the frequency after a scan reprices at once. Connections that are not signed in are left out, so folders can be scanned alone.
   - **The command line:** `cloc-fusion folder <path>...`, with `--each` (every folder and archive inside is a project) and `--frequency` (weekly, 2-weeks, monthly, quarterly, yearly…). Works without a configuration file, using the default pricing. The report never contains the folders' location on disk.
 
+### Changed
+- **A connection folds once it is signed in**, in the web app and the standalone page, so the screen stays short. If nothing was picked to scan yet, it covers everything the sign-in can see; *Edit* opens it to narrow that down.
+- **Minimize buttons**: an open connection shows *Minimize* at the right of its header (where *Close* was) and again at the bottom of the card.
+
+### Fixed
+- The standalone page's Ready check no longer shows a stray "null" line when no folders or archives are added.
+
 ## [1.4.3] - 2026-12-10
 
 A simpler screen: connect, then calculate. Every integration checked against real or faithful servers.

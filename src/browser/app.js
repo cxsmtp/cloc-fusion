@@ -44,6 +44,7 @@ const ICON = {
   play: 'M7 4.5v15l12-7.5z',
   stop: 'M7 7h10v10H7z',
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
+  up: 'M6 15l6-6 6 6',
   trash: 'M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   ext: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   key: 'M15 7a4 4 0 1 1-3.5 6L5 19.5V22H2v-3l7-7A4 4 0 0 1 15 7Z',
@@ -195,11 +196,22 @@ async function signIn(conn, token, username) {
     }
     sessions[name] = { provider, api, who };
     status[name] = { state: 'ok', who };
+    // Signed in: fold the card, unless something is still to pick (which organizations to scan).
+    const hasOrgs = () => conn.orgs === 'all' || (Array.isArray(conn.orgs) && conn.orgs.length > 0);
+    const fold = () => (open[cfg.connections.indexOf(conn)] = false);
+    if (hasOrgs()) fold();
     save();
     provider
       .listOrgs(api, conn)
       .then((orgs) => {
         if (status[name]?.state === 'ok') status[name].orgs = orgs;
+        // Nothing picked yet: everything this token can see (Edit narrows it).
+        if (!hasOrgs() && orgs.length) {
+          conn.orgs = 'all';
+          save();
+          fold();
+          renderPlan();
+        }
         renderConnections();
       })
       .catch(() => {});
@@ -337,7 +349,7 @@ const renderConnections = guarded(function renderConnections() {
           h('span', { class: 'badge' }, { github: 'GH', gitlab: 'GL', azure: 'AZ', bitbucket: 'BB', 'bitbucket-server': 'BS' }[conn.provider] || 'G'),
           h('div', { style: 'flex:1;min-width:180px' }, h('div', { class: 'conn-name' }, conn.name), h('div', { class: 'conn-sub' }, `${p.label} · ${orgs}`)),
           statusPill(conn.name),
-          h('button', { type: 'button', class: 'sm', onclick: () => ((open[i] = !isOpen), renderConnections()) }, icon('edit'), isOpen ? 'Close' : 'Edit'),
+          h('button', { type: 'button', class: 'sm', 'aria-expanded': String(isOpen), title: isOpen ? 'Minimize this connection' : 'Edit this connection', onclick: () => ((open[i] = !isOpen), renderConnections()) }, icon(isOpen ? 'up' : 'edit'), isOpen ? 'Minimize' : 'Edit'),
           h('button', { type: 'button', class: 'sm danger', 'aria-label': 'Remove connection', onclick: () => (signOut(conn), cfg.connections.splice(i, 1), save(), renderConnections(), renderPlan()) }, icon('trash')),
         ),
         isOpen
@@ -355,6 +367,7 @@ const renderConnections = guarded(function renderConnections() {
                   renameConnection(i, v);
                   renderConnections();
                 } })), needsAddress(conn) ? null : field('API address', h('input', { type: 'url', value: conn.apiUrl || '', placeholder: p.defaultApiUrl || 'https://bitbucket.example.com', onchange: (e) => (siteChange(i, () => (signOut(conn), set(['connections', i, 'apiUrl'], e.target.value.trim() || undefined))), renderConnections()) }), p.apiUrlHint))),
+              h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:10px' }, h('button', { type: 'button', class: 'sm ghost', title: 'Minimize this connection', onclick: () => ((open[i] = false), renderConnections()) }, icon('up'), 'Minimize')),
             )
           : null,
       );
@@ -714,8 +727,8 @@ function renderPlan() {
   const running = job?.running;
   box.replaceChildren(
     h('div', { class: 'eyebrow' }, 'Ready check'),
-    cfg.connections.length || !locals.length ? h('div', { class: `check${allSignedIn() ? ' ok' : ''}` }, h('i', null, allSignedIn() ? '✓' : '1'), `${ok} of ${cfg.connections.length} connection${cfg.connections.length === 1 ? '' : 's'} signed in`) : null,
-    locals.length ? h('div', { class: 'check ok' }, h('i', null, '✓'), `${locals.length} project${locals.length === 1 ? '' : 's'} from folders or archives`) : null,
+    cfg.connections.length || !locals.length ? h('div', { class: `check${allSignedIn() ? ' ok' : ''}` }, h('i', null, allSignedIn() ? '✓' : '1'), `${ok} of ${cfg.connections.length} connection${cfg.connections.length === 1 ? '' : 's'} signed in`) : '', // replaceChildren would print null
+    locals.length ? h('div', { class: 'check ok' }, h('i', null, '✓'), `${locals.length} project${locals.length === 1 ? '' : 's'} from folders or archives`) : '',
     h('div', { class: `check${priced ? ' ok' : ''}` }, h('i', null, priced ? '✓' : '2'), priced ? 'Fusion pricing set' : 'Set credits per 10K LOC'),
     h(
       'div',
