@@ -65,6 +65,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .hero p{margin:0;color:var(--muted);max-width:70ch}
 .field{display:grid;gap:6px;min-width:0}
 .field>span{font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ng-head);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.notes{margin-top:14px;padding-top:12px;border-top:1px solid var(--ng-glass-line);font-size:12.5px}.notes summary{cursor:pointer;color:var(--muted);font-weight:600}.notes summary .warn{color:#d97706}.notes ol{margin:10px 0 0;padding-left:18px;display:grid;gap:10px}.notes li b{display:block;color:var(--text)}.notes li p{margin:2px 0 0;color:var(--muted)}.notes li ul{margin:4px 0 0;padding-left:16px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .warn-box{margin-top:10px;padding:10px 12px;border-radius:12px;font-size:12.5px;color:#fbbf24;background:color-mix(in srgb,#f59e0b 10%,transparent);border:1px solid color-mix(in srgb,#f59e0b 30%,transparent)}.warn-box ul{margin:6px 0 0;padding-left:18px;color:var(--text)}.warn-box li{overflow-wrap:anywhere}
 .rules-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:26px;align-items:start}.rules-grid table{width:100%}.rules-grid select{min-width:170px}
 .field small{color:var(--muted);font-size:12px}
@@ -918,8 +919,21 @@ function clientApp(boot) {
         h('a', { class: 'btn sm', href: `/report.md?k=${boot.key}` }, 'Markdown'),
       ),
       h('div', { class: 'unit', style: 'margin-top:10px' }, `Measured ${new Date(rep.generatedAt).toLocaleString()} · cloc-fusion ${rep.version}${rep.partial ? ' · partial' : ''}`),
+      notesBox(rep.notes),
     );
     countTo(fig, known ? rep.credits.total : rep.totals.unitScans, known && rep.credits.total < 100 ? 1 : 0);
+  }
+
+  // "Why numbers may differ": folded at the bottom of the estimate; the same notes are in every report.
+  function notesBox(notes) {
+    if (!notes?.length) return '';
+    const warn = notes.filter((x) => x.level === 'warn').length;
+    return h(
+      'details',
+      { class: 'notes' },
+      h('summary', null, `Why numbers may differ · ${notes.length} note${notes.length === 1 ? '' : 's'}`, warn ? h('span', { class: 'warn' }, ` (${warn} to check)`) : null),
+      h('ol', null, notes.map((x) => h('li', null, h('b', null, x.title), h('p', null, x.detail), x.items?.length ? h('ul', null, [...x.items.slice(0, 10).map((i) => h('li', null, i)), x.items.length > 10 ? h('li', null, `…and ${x.items.length - 10} more (in the HTML and JSON reports)`) : null]) : null))),
+    );
   }
 
   // ---------- actions ----------

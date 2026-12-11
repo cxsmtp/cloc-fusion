@@ -62,6 +62,7 @@ function summarize(report) {
     developers: report.developers,
     byFrequency: report.byFrequency,
     periodMonths: report.settings?.fusion?.periodMonths,
+    notes: report.notes || [],
     top: (report.repos || [])
       .filter((r) => r.included && r.units)
       .sort((a, b) => (b.credits || 0) - (a.credits || 0))

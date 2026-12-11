@@ -7,6 +7,7 @@ import { THEME_CSS } from './theme.js';
 import { VERSION } from '../version.js';
 import { TUNE_CSS, tuneBase, tuneSection, tuner } from './tune.js';
 import { BRAND_CSS, BRAND_MARK } from './brand.js';
+import { reportNotes } from './notes.js';
 
 /** A figure that counts up when shown (the final value is in the markup, so it reads without script). */
 const count = (value, digits = 0) => (Number.isFinite(Number(value)) ? `<span class="count" data-to="${Number(value)}" data-digits="${digits}">${num(value, digits)}</span>` : '—');
@@ -25,6 +26,14 @@ const ICONS = {
   download: '<svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>',
   print: '<svg viewBox="0 0 24 24"><path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5a1 1 0 0 1-1 1h-2M7 14h10v6H7z"/></svg>',
 };
+
+/** "Why numbers may differ": small, folded, at the bottom of the report. */
+function notesHtml(notes) {
+  if (!notes?.length) return '';
+  const warn = notes.filter((x) => x.level === 'warn').length;
+  const item = (x) => `<li><b>${esc(x.title)}</b><p>${esc(x.detail)}</p>${x.items?.length ? `<ul>${x.items.slice(0, 20).map((i) => `<li>${esc(i)}</li>`).join('')}${x.items.length > 20 ? `<li>…and ${num(x.items.length - 20)} more (in the JSON report)</li>` : ''}</ul>` : ''}</li>`;
+  return `<details class="glass notes reveal" id="notes"><summary>Why numbers may differ · ${num(notes.length)} note${notes.length === 1 ? '' : 's'}${warn ? ` <span class="warn">(${num(warn)} to check)</span>` : ''}</summary><ol>${notes.map(item).join('')}</ol></details>`;
+}
 
 export function toHtml(report) {
   const t = report.totals;
@@ -288,6 +297,13 @@ input[type=search]{flex:1;min-width:220px;padding-left:36px;background-image:url
 .more{display:flex;justify-content:center;gap:10px;margin-top:14px}
 .more button[hidden]{display:none}
 .problems td{white-space:normal}
+.notes{margin-top:28px;padding:14px 18px;font-size:13px}
+.notes summary{cursor:pointer;font-weight:600;color:var(--muted)}
+.notes summary .warn{color:var(--warn)}
+.notes ol{margin:10px 0 0;padding-left:20px;display:grid;gap:10px}
+.notes li b{display:block}
+.notes li p{margin:2px 0 0;color:var(--muted)}
+.notes li ul{margin:4px 0 0;padding-left:18px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .next{margin-top:44px;padding:26px 28px;display:flex;gap:20px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .next h3{margin:0 0 4px;font-size:18px;letter-spacing:-.015em}
 .next p{margin:0;color:var(--muted);max-width:70ch}
@@ -405,6 +421,8 @@ ${report.problems?.length ? `<h2 class="reveal">Needs attention <span class="n-c
 <div><h3>Fusion is the next step</h3><p>The estate is mapped and the plan is priced. Start with the busiest repositories: they change the most, so Fusion finds what was hiding there first.</p></div>
 <button type="button" class="primary" id="csv-plan">${ICONS.download}<span>Download the plan</span></button>
 </section>
+
+${notesHtml(report.notes || reportNotes(report))}
 
 <footer><span>cloc-fusion v${version} · lines of code are ${esc(report.settings.locBasis === 'all' ? 'all lines' : report.settings.locBasis === 'code+comments' ? 'code and comment lines' : 'code lines (no blanks or comments)')} in ${esc((report.settings.countCategories || []).join(', '))} files, excluding dependencies, build output${report.settings.countMinified ? '' : ', minified'} and generated files. A file of 64 KB or more with over 512 bytes per line (minified or generated code) counts as its size ÷ 40, rounded up${report.counts?.denseFiles ? ` (${num(report.counts.denseFiles)} such files)` : ''}.</span><span>Commit window ${num(report.settings.windowDays)} days · measured in ${num(report.durationSeconds || 0)} s</span></footer>
 </main>

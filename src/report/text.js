@@ -38,6 +38,11 @@ export function consoleSummary(report, { top = 15 } = {}) {
     out.push(local ? `Projects${report.repos.filter((r) => r.included && r.units).length > rows.length ? ` (first ${rows.length}, by name)` : ''}:` : `Busiest ${rows.length} repositories:`);
     out.push(pad([[local ? 'Project' : 'Repository', 'LOC', ...(local ? [] : ['Commits/wk']), 'Scans', 'Credits'], ...rows.map((r) => [r.fullName.length > 50 ? '…' + r.fullName.slice(-49) : r.fullName, num(r.lines), ...(local ? [] : [num(r.commitsPerWeek, 1)]), num(r.scans), r.credits === null ? '—' : num(r.credits, 1)])]));
   }
+  const notes = report.notes || [];
+  if (notes.length) {
+    out.push('', `Why numbers may differ (details in the HTML and JSON reports):`);
+    for (const x of notes) out.push(`  ${x.level === 'warn' ? '!' : '•'} ${x.title}`);
+  }
   return out.join('\n');
 }
 
@@ -83,6 +88,14 @@ export function toMarkdown(report) {
     L.push('| Name | Email | Type | Repositories | Commits | Contributed to |', '|---|---|---|--:|--:|---|');
     for (const c of shown) L.push(`| ${md(c.name)} | ${md(c.email)} | ${c.bot ? 'Bot' : 'Developer'} | ${num(c.repos.length)} | ${num(c.commits)} | ${md(c.repos.slice(0, 5).join(', '))}${c.repos.length > 5 ? ` +${c.repos.length - 5} more` : ''} |`);
     if (report.contributors.length > shown.length) L.push('', `…and ${num(report.contributors.length - shown.length)} more: see cloc-fusion-contributors.csv.`);
+  }
+  if (report.notes?.length) {
+    L.push('', '## Why numbers may differ', '');
+    for (const x of report.notes) {
+      L.push(`- **${md(x.title)}.** ${md(x.detail)}`);
+      for (const i of (x.items || []).slice(0, 20)) L.push(`  - ${md(i)}`);
+      if (x.items?.length > 20) L.push(`  - …and ${num(x.items.length - 20)} more (in the JSON report)`);
+    }
   }
   return L.join('\n') + '\n';
 }

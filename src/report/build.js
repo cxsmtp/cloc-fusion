@@ -4,6 +4,7 @@ import { VERSION } from '../version.js';
 import { FREQUENCIES, frequencyOf, frequencyLabel, fusionEstimate, creditSummary } from '../fusion.js';
 import { globToRegExp } from '../languages.js';
 import { DEV_WINDOW_DAYS, contributorKey, isBot } from '../commits.js';
+import { reportNotes } from './notes.js';
 
 /** The configuration as it may appear in reports: no secrets, only what identifies a connection. */
 export function redactConfig(cfg) {
@@ -96,7 +97,7 @@ export function buildReport(cfg, repos, problems = [], { started = Date.now(), p
   const byOrg = estimate.byOrg.map((o) => ({ ...o, devs90: byOrgDevs.get(`${o.connection}\u0000${o.org}`)?.size ?? 0 }));
   const bots = contributors.filter((c) => c.bot).length;
   const developers = { windowDays: DEV_WINDOW_DAYS, coveredDays: Math.min(DEV_WINDOW_DAYS, Number(cfg.windowDays) || 365), total: contributors.length - bots, bots, repos: devData };
-  return {
+  const report = {
     tool: 'cloc-fusion',
     version: VERSION,
     generatedAt: new Date().toISOString(),
@@ -125,6 +126,9 @@ export function buildReport(cfg, repos, problems = [], { started = Date.now(), p
     problems,
     repos: estimate.rows,
   };
+  // Why two figures may look inconsistent, explained from the numbers above.
+  report.notes = reportNotes(report);
+  return report;
 }
 
 /** Re-price an existing report with (new) settings, without measuring again. */

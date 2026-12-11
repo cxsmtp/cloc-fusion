@@ -205,6 +205,8 @@ So a 300 KB one-line bundle counts as 7,680 lines, not 1. A file too big to read
 
 **Contributors (90 days)** come from the commit history: everyone who committed to the default branch in the last 90 days, with their name, email, commits and the repositories they contributed to. Each person is listed once by email (case-insensitive) and counted once across the estate and per organization. Bots (dependabot, renovate, github-actions, any `[bot]` account, and any you name with `"bots": ["svc-*", "*jenkins*"]` in the configuration) are listed as bots and not counted as developers. The list is in the report's *Contributors* section and in `cloc-fusion-contributors.csv`. Someone who commits under two email addresses is listed twice.
 
+**Why numbers may differ.** Each report ends with notes that explain, with the figures, any place two numbers can look inconsistent. For example: lines of code estimated for some repositories; the commit total (commit window) against the contributors file (90 days); one name under several email addresses; AI assistants or automation counted as developers. They are folded at the bottom of the live estimate and the HTML report, listed in the Markdown report and the command-line summary, and in the JSON report as `notes` (`id`, `level`, `title`, `detail`, `items`).
+
 ### Code that is not in Git
 
 For teams that keep code in folders, on a file share, or in SVN, TFVC or Perforce (export or check out the code first). Each folder, `.zip`, `.tar.gz` or `.tgz` file is one project, counted with exactly the same rules as a repository: the same languages, the same exclusions (dependencies, build output, minified files), the dense-file rule, and version-control folders (`.git`, `.svn`, `.hg`, `$tf`…) skipped.

@@ -776,7 +776,7 @@ function renderEstimate() {
     h('div', { class: 'big-figure', style: 'margin:10px 0 4px' }, known ? fmt(r.credits.total, r.credits.total < 100 ? 1 : 0) : fmt(r.totals.unitScans)),
     h('div', { class: 'unit' }, known ? `Fusion credits · ${r.settings.fusion.periodMonths} months · ${fmt(r.credits.bundles)} bundle${r.credits.bundles === 1 ? '' : 's'}` : '10K-unit Fusion scans (set credits per 10K LOC)'),
     h('div', { class: 'tiles', style: 'margin-top:14px' }, h('div', { class: 'tile' }, h('span', null, onlyLocal ? 'Projects' : 'Repositories'), h('b', null, fmt(r.counts.measured))), h('div', { class: 'tile' }, h('span', null, 'Lines of code'), h('b', null, fmt(r.totals.lines))), h('div', { class: 'tile', style: onlyLocal ? 'grid-column:1/-1' : null }, h('span', null, 'Fusion scans'), h('b', null, fmt(r.totals.scans))), onlyLocal ? null : h('div', { class: 'tile' }, h('span', null, 'Commits'), h('b', null, fmt(r.totals.commits))), onlyLocal ? null : h('div', { class: 'tile', style: 'grid-column:1/-1', title: 'Unique across repositories, bots excluded' }, h('span', null, 'Contributing developers · last 90 days'), h('b', null, fmt(r.developers?.total)))),
-    r.estimatedRepos ? h('div', { class: 'warn-box' }, `Lines of code for ${fmt(r.estimatedRepos)} repositor${r.estimatedRepos === 1 ? 'y are' : 'ies are'} estimated from GitHub's language statistics, because GitHub does not let a page opened from disk download its archives. For exact counts, run the cloc-fusion app on those repositories.`) : '', // replaceChildren would print null
+    // The estimate is not an error: it and every other difference are explained in the notes below.
     h(
       'div',
       { class: 'row', style: 'margin-top:14px' },
@@ -787,6 +787,18 @@ function renderEstimate() {
       h('button', { type: 'button', class: 'sm', onclick: () => download(`${name}.json`, JSON.stringify(report, null, 2), 'application/json') }, 'JSON'),
     ),
     h('div', { class: 'unit', style: 'margin-top:10px' }, `Measured ${new Date(r.generatedAt).toLocaleString()} · cloc-fusion ${r.version}${r.partial ? ' · partial' : ''}`),
+    notesBox(r.notes),
+  );
+}
+// "Why numbers may differ": folded at the bottom of the estimate; the same notes are in every report.
+function notesBox(notes) {
+  if (!notes?.length) return '';
+  const warn = notes.filter((x) => x.level === 'warn').length;
+  return h(
+    'details',
+    { class: 'notes' },
+    h('summary', null, `Why numbers may differ · ${notes.length} note${notes.length === 1 ? '' : 's'}`, warn ? h('span', { class: 'warn' }, ` (${warn} to check)`) : null),
+    h('ol', null, notes.map((x) => h('li', null, h('b', null, x.title), h('p', null, x.detail), x.items?.length ? h('ul', null, [...x.items.slice(0, 10).map((i) => h('li', null, i)), x.items.length > 10 ? h('li', null, `…and ${x.items.length - 10} more (in the HTML and JSON reports)`) : null]) : null))),
   );
 }
 function openReport() {
