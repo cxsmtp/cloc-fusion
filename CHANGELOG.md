@@ -4,6 +4,20 @@ All notable changes to cloc-fusion. The format follows [Keep a Changelog](https:
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-11
+
+Scans that fix themselves, and say exactly what happened.
+
+### Added
+- **Repositories at once adapts by itself.** Each connection starts at a level that is safe for its platform and plan (GitLab.com free plans: 2; Azure DevOps: 4; Bitbucket Cloud: 3; GitHub.com: 6; your own servers: 6 to 8). It reads one more at a time after a run of successes, and halves as soon as the platform pushes back (throttling, no answer, a dropped connection). Paid and self-hosted platforms that never push back climb to the ceiling; free plans settle low. *Auto* is the new default in the standalone page. A number chosen there is the most it uses, and it still slows down when needed. The command line and web app adapt per connection too, within `concurrency`.
+- **Automatic retries.** Repositories that fail for a passing reason are tried again one at a time after a pause: twice in the standalone page, once in the command line and web app. In the standalone page, an Azure DevOps repository whose zip archive will not download is then read file by file, one small request per file.
+- **Options for whatever still fails.** Under the progress, each repository that still needs attention shows what happened, during which step, why, and its options: *Retry*, *Read file by file* (Azure DevOps), *Measure a zip I download* (download the code signed in, then pick the file; history is still read from the platform), *Count lines, assume the change frequency* (when only the history fails), and *Leave it out* (adds a rule). The report updates as soon as one works. *Retry* can also be applied to all of them at once.
+- **Download the log.** A plain-text diagnostic log of the scan. It holds the settings, each connection's sign-in state and how its parallel limit moved, a summary, and every repository still needing attention: what happened, the error, the request, why, what was tried and the options. It also has what was fixed and how, every repository with how it was read, its time, lines, commits, developers and change frequency, the *Why numbers may differ* notes, and the full timeline. It contains no tokens. Available under the progress and next to the report downloads.
+- A note in every report when repositories have an assumed change frequency because their history could not be read.
+
+### Fixed
+- Azure DevOps repositories failing with "Failed to fetch" or "network error" in the standalone page. These were Azure DevOps answers a browser cannot read (it sends throttling and some refusals without CORS headers) or downloads cut off part-way. They are now retried more slowly, then read file by file, and anything left is explained with options to fix it.
+
 ## [1.5.0] - 2026-12-10
 
 For customers who don't use Git.

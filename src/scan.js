@@ -8,6 +8,7 @@ import { resolveCredentials } from './config.js';
 import { analyzeRepo, gitVersion } from './git.js';
 import { analyzeRepoApi } from './apiengine.js';
 import { pool } from './pool.js';
+import { AdaptiveGate, parallelPlan, isTransient } from './gate.js';
 import { buildReport, reprice, overrideMatcher } from './report/build.js';
 import { classifyRepos, dedupeRepos, allOrgIds } from './discover.js';
 
@@ -126,9 +127,19 @@ async function runScan(cfg, { only, limit, resume, workDir, keep, outDir, log, p
   let done = 0;
   let lastCheckpoint = Date.now();
   progress({ done, total: todo.length });
-  await pool(todo, cfg.concurrency || 4, async (repo) => {
-    // Stopped: repositories not started yet are left unmeasured; the report says so (partial).
-    if (signal?.aborted) return;
+  // Each connection's own limit adapts as the scan runs (fewer at once when the platform pushes back);
+  // `concurrency` bounds the whole scan.
+  const gates = new Map();
+  const gateOf = (repo) => {
+    if (!gates.has(repo.connection)) {
+      const conn = cfg.connections.find((c) => c.name === repo.connection) || {};
+      const plan = parallelPlan(conn, cfg.parallel ?? 'auto', { browser: false });
+      gates.set(repo.connection, new AdaptiveGate({ ...plan, onChange: (n, dir) => log(`  ${repo.connection}: ${dir === 'down' ? `slowing down to ${n} at once (the platform pushed back)` : `${n} at once`}`) }));
+    }
+    return gates.get(repo.connection);
+  };
+  const failedOnce = [];
+  const measureOne = async (repo, retrying = false) => {
     const prior = previous.get(keyOf(repo));
     if (prior) {
       results.set(keyOf(repo), { ...repo, ...pick(prior) });
@@ -154,16 +165,24 @@ async function runScan(cfg, { only, limit, resume, workDir, keep, outDir, log, p
           onPhase: (phase) => progress({ done, total: todo.length, current: repo.fullName, phase }),
         };
         // Generic Git servers have no API: always git.
-        const m =
+        const m = await gateOf(repo).run(() =>
           engine === 'git' || repo.provider === 'generic'
-            ? await analyzeRepo(repo, { ...options, authHeader: session.provider.gitAuthHeader(conn, session.secret), allowedHosts: allowedHostsOf(session.provider, conn), allowHttp: conn.provider === 'generic' || /^http:\/\//i.test(conn.apiUrl || '') })
-            : await analyzeRepoApi(repo, { ...options, session, conn });
+            ? analyzeRepo(repo, { ...options, authHeader: session.provider.gitAuthHeader(conn, session.secret), allowedHosts: allowedHostsOf(session.provider, conn), allowHttp: conn.provider === 'generic' || /^http:\/\//i.test(conn.apiUrl || '') })
+            : analyzeRepoApi(repo, { ...options, session, conn }),
+        );
         results.set(keyOf(repo), { ...repo, ...m, analyzedAt: new Date().toISOString() });
+        if (retrying) log(`  ✓ ${repo.fullName}: fixed by retrying`);
       } catch (err) {
         results.set(keyOf(repo), { ...repo, error: err.message });
         log(`  ✗ ${repo.fullName}: ${err.message}`);
+        if (!retrying && isTransient(err)) failedOnce.push(repo);
       }
     }
+  };
+  await pool(todo, cfg.concurrency || 4, async (repo) => {
+    // Stopped: repositories not started yet are left unmeasured; the report says so (partial).
+    if (signal?.aborted) return;
+    await measureOne(repo);
     done++;
     progress({ done, total: todo.length, current: repo.fullName });
     if (outDir && Date.now() - lastCheckpoint > 30000) {
@@ -171,6 +190,14 @@ async function runScan(cfg, { only, limit, resume, workDir, keep, outDir, log, p
       await checkpoint(outDir, cfg, repos, results, problems).catch(() => {});
     }
   });
+  // Self-correcting: what failed for a passing reason (no answer, a dropped connection, throttling)
+  // is tried again, one at a time, after a pause.
+  if (failedOnce.length && !signal?.aborted) {
+    log(`Retrying ${failedOnce.length} repositor${failedOnce.length === 1 ? 'y' : 'ies'} one at a time in 10 s…`);
+    await new Promise((r) => setTimeout(r, Number(process.env.CLOC_FUSION_RETRY_WAIT_MS ?? 10000)));
+    for (const g of gates.values()) Object.assign(g, { limit: 1, max: 1 });
+    for (const repo of failedOnce) if (!signal?.aborted) await measureOne(repo, true);
+  }
   const report = buildReport(cfg, repos.map((r) => results.get(keyOf(r)) || r), problems, { started, partial: Boolean(signal?.aborted) });
   return report;
 }
