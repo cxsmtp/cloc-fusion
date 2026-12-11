@@ -183,8 +183,8 @@ export class ApiClient {
   }
 
   /** The response of a download (an archive), for streaming; allowed up to `timeoutMs` in all. */
-  async download(path, { timeoutMs = 30 * 60000, retries } = {}) {
-    return this.send(path, { accept: '*/*', timeoutMs, retries });
+  async download(path, { timeoutMs = 30 * 60000, retries, accept = '*/*' } = {}) {
+    return this.send(path, { accept, timeoutMs, retries });
   }
 
   /**

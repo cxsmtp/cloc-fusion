@@ -79,7 +79,7 @@ The full scan history, every finding and what was done about it, the bill of mat
 |---|---|---|
 | Install | None: open the file | None (single executable) or Node.js 18+ |
 | Sign-in | A token per connection, kept in the page's memory only | Browser sign-in (GitHub CLI, Microsoft Entra ID, device flow) or a token |
-| GitHub | Exact lines when GitHub allows the page to download archives; otherwise **estimated** from GitHub's language statistics (about 45 bytes a line), and marked ≈ in the report | Always exact (git clones or archives) |
+| GitHub | **Exact**: the page lists the files in one request and reads 100 files per GraphQL request (one point of GitHub's 5,000 an hour), or one REST request per file for small repositories when GraphQL is not available. Estimated from GitHub's language statistics, and marked ≈, only when the hourly limit would run out or a repository has over 100,000 files | Always exact (git clones or archives) |
 | GitLab, Azure DevOps, Bitbucket Cloud | Exact (archives) | Exact |
 | Bitbucket Data Center, self-hosted servers | Works when the server allows cross-origin requests (CORS) | Always |
 | Generic Git servers | Not available (needs git) | Yes |

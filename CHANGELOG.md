@@ -4,6 +4,12 @@ All notable changes to cloc-fusion. The format follows [Keep a Changelog](https:
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-11
+
+### Changed
+- **GitHub lines of code are exact in the standalone page.** GitHub's archive host only allows GitHub's own site, so the page used to estimate GitHub repositories from their language statistics. It now reads the files through GitHub's API, as it does for GitLab. One request lists every file (the recursive tree). GraphQL then reads 100 files per request, at one point of the 5,000 a GitHub token gets each hour. Files over the size limit are counted by their size, unread. Where GraphQL is not available, small repositories (up to 400 files to read) use one REST request per file. A repository is estimated, with the reason in the report's notes, only when the hourly limit is nearly used up or it has more than 100,000 files. Counts match the command line's archive count.
+- **Clearer report tiles.** *Lines of code* now says "Priced as N blocks of 10,000 lines · each repository rounded up". *Fusion scans* says "Over 12 months · priced as N block-scans (each scan × its repository's blocks)". Both tiles explain the calculation with an example when you hover over them. The cadence text, the table headers, the command-line summary and the Markdown report use the same words.
+
 ## [1.6.1] - 2026-12-11
 
 ### Fixed

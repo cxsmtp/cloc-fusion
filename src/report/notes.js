@@ -34,11 +34,15 @@ export function reportNotes(report) {
   const est = measured.filter((r) => r.locEstimated);
   if (est.length) {
     const by = [...new Set(est.map((r) => PROVIDER[r.provider] || r.provider || 'Git'))].join(', ');
+    const reasons = [...new Set(est.map((r) => r.estimateReason).filter(Boolean))];
+    const why = reasons.length
+      ? `They could not be read file by file (${reasons.join('; ')}), so their lines were estimated from ${by}'s language statistics (bytes of code per language).`
+      : `${by} would not let this page download ${est.length === 1 ? 'that repository' : 'those repositories'}, so ${est.length === 1 ? 'its' : 'their'} lines were estimated from ${by}'s language statistics (bytes of code per language).`;
     add(
       'loc-estimated',
       'warn',
       `Lines of code for ${plural(est.length, 'repository', 'repositories')} are estimated, not counted`,
-      `${by} would not let this page download ${est.length === 1 ? 'that repository' : 'those repositories'} (a page opened from disk cannot fetch ${by} archives), so its lines were estimated from ${by}'s language statistics (bytes of code per language). This is not an error, but the figure is approximate.${measured.length > est.length ? ` The other ${plural(measured.length - est.length, 'repository was', 'repositories were')} counted file by file.` : ''} For exact counts, run the cloc-fusion app or command line on ${est.length === 1 ? 'it' : 'them'}.`,
+      `${why} This is not an error, but the figure is approximate.${measured.length > est.length ? ` The other ${plural(measured.length - est.length, 'repository was', 'repositories were')} counted file by file.` : ''} Scan again later (the limit resets within the hour), or run the cloc-fusion app or command line, for exact counts.`,
       est.map((r) => r.fullName),
     );
   }

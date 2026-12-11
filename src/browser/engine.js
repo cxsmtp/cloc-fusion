@@ -235,6 +235,103 @@ export async function readGitLabTree(api, repo, { select, tally, maxFileBytes, s
   return blobs.length;
 }
 
+const GH_BATCH = 100;
+const GH_BATCH_BYTES = 1500000;
+/** GraphQL for up to 100 files of one repository at one commit: each file's text, size and flags. */
+const ghQuery = (n) =>
+  `query($o:String!,$n:String!${Array.from({ length: n }, (_, i) => `,$e${i}:String!`).join('')}){rateLimit{remaining resetAt}repository(owner:$o,name:$n){${Array.from({ length: n }, (_, i) => `f${i}:object(expression:$e${i}){...on Blob{byteSize isBinary isTruncated text}}`).join(' ')}}}`;
+
+/**
+ * A GitHub repository read exactly, file by file, through the API (api.github.com allows pages;
+ * the archive host codeload.github.com only allows GitHub's own site). One request lists every
+ * file (the recursive tree); GraphQL then reads 100 files a request, which costs one point of the
+ * 5,000 an hour. Without GraphQL (an older server, or refused) files are read one REST request
+ * each, for repositories small enough to stay within the hourly limit. Throws `budget` when the
+ * limit would run out, so the caller can estimate instead.
+ */
+export async function readGitHubTree(api, repo, { select, tally, maxFileBytes, signal, session = {}, restMax = 400 }) {
+  const [owner, name] = repo.fullName.split('/');
+  const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+  const tree = await api.get(`${base}/git/trees/${encodeURIComponent(repo.defaultBranch)}?recursive=1`);
+  if (tree?.truncated) throw Object.assign(new Error('more than 100,000 files: too many to list in one go'), { budget: true });
+  const blobs = (tree?.tree || []).filter((e) => e.type === 'blob');
+  const wanted = [];
+  const big = [];
+  for (const e of blobs) {
+    const lang = select(e.path);
+    if (!lang) continue;
+    if (e.size > maxFileBytes) big.push([e, lang]); // too big to read whole: counted by size
+    else wanted.push([e, lang]);
+  }
+  const bySize = () => big.forEach(([e, lang]) => tally.addBySize(lang, e.size));
+  bySize();
+  const countText = (lang, text) => {
+    if (!text.slice(0, 8000).includes('\0')) tally.add(lang, text);
+  };
+  const rest = async ([e, lang]) => {
+    const res = await api.download(`${base}/git/blobs/${e.sha}`, { retries: 6, timeoutMs: 120000, accept: 'application/vnd.github.raw' });
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (!bytes.subarray(0, 8000).includes(0)) tally.add(lang, bytes);
+  };
+  const graphql = api.url('/graphql').replace(/\/api\/v3\/graphql$/, '/api/graphql');
+  if (!session.noGraphql) {
+    // Batches by count and size, so an answer stays small enough for GitHub to send in time.
+    const batches = [];
+    let cur = [];
+    let bytes = 0;
+    for (const w of wanted) {
+      if (cur.length && (cur.length >= GH_BATCH || bytes + w[0].size > GH_BATCH_BYTES)) batches.push(cur), (cur = []), (bytes = 0);
+      cur.push(w);
+      bytes += w[0].size;
+    }
+    if (cur.length) batches.push(cur);
+    const ref = repo.defaultBranch;
+    const batch = async (group) => {
+      if (signal?.aborted) throw new Error('stopped');
+      if (session.graphqlLeft !== undefined && session.graphqlLeft < 25) throw Object.assign(new Error(`GitHub's hourly API limit is nearly used up (resets ${session.graphqlReset || 'within the hour'})`), { budget: true });
+      let data;
+      try {
+        const variables = { o: owner, n: name };
+        group.forEach(([e], i) => (variables[`e${i}`] = `${ref}:${e.path}`));
+        data = await api.get(graphql, { method: 'POST', body: { query: ghQuery(group.length), variables } });
+      } catch (err) {
+        if (err.status && err.status < 500 && err.status !== 429) throw Object.assign(err, { graphql: true });
+        if (group.length > 1) {
+          const half = Math.ceil(group.length / 2);
+          await batch(group.slice(0, half));
+          return batch(group.slice(half));
+        }
+        throw err;
+      }
+      if (data?.errors?.length && !data?.data?.repository) throw Object.assign(new Error(data.errors[0].message), { graphql: true });
+      if (data?.data?.rateLimit) Object.assign(session, { graphqlLeft: data.data.rateLimit.remaining, graphqlReset: data.data.rateLimit.resetAt });
+      const r = data?.data?.repository || {};
+      for (const [i, w] of group.entries()) {
+        const b = r[`f${i}`];
+        if (!b || b.isBinary) continue;
+        if (b.isTruncated || typeof b.text !== 'string') await rest(w); // large file: read it whole
+        else countText(w[1], b.text);
+      }
+    };
+    try {
+      await pool(batches, 2, batch);
+      return blobs.length;
+    } catch (err) {
+      if (!err.graphql) throw err;
+      // GraphQL refused (an older server, or a token it does not accept): REST, if the repository is small enough.
+      session.noGraphql = true;
+      tally.reset();
+      bySize();
+    }
+  }
+  if (wanted.length > restMax) throw Object.assign(new Error(`${wanted.length} files to read one request each would use too much of GitHub's hourly API limit`), { budget: true });
+  await pool(wanted, 4, async (w) => {
+    if (signal?.aborted) throw new Error('stopped');
+    await rest(w);
+  });
+  return blobs.length;
+}
+
 /**
  * A Bitbucket Cloud repository read file by file through its API (api.bitbucket.org allows pages;
  * the archive host bitbucket.org does not send the CORS header a browser needs, so its archives
@@ -415,6 +512,18 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
   if (method === 'tree' && provider.id === 'azure') {
     treeFiles = await byFile();
     return finish(tally.summary({ countCategories, locBasis }), false, 'files');
+  }
+  // GitHub: exact, file by file through the API (its archive host does not allow pages); estimated
+  // from the language statistics only when the hourly API limit would not allow it.
+  if (provider.id === 'github') {
+    try {
+      treeFiles = await step('files', () => readGitHubTree(api, repo, { select, tally, maxFileBytes, signal, session }));
+      return finish(tally.summary({ countCategories, locBasis }), false, 'files');
+    } catch (err) {
+      if (!err.budget) throw err;
+      const est = await step('estimate', () => estimateFromLanguages(api, repo, { countCategories }));
+      return finish({ ...est, estimateReason: err.message }, true);
+    }
   }
   try {
     if (session.archiveBlocked) throw new Error('could not reach the archive host');

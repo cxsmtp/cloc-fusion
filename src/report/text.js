@@ -3,7 +3,7 @@ import { num, status, modelName } from './format.js';
 
 function creditsLine(report) {
   const c = report.credits;
-  if (!c.known) return `Fusion credits: not priced — set "creditsPer10k" for your Fusion model(s) (10K-unit scans: ${num(report.totals.unitScans)})`;
+  if (!c.known) return `Fusion credits: not priced — set "creditsPer10k" for your Fusion model(s) (block-scans: ${num(report.totals.unitScans)})`;
   const extra = c.settings.extraPercent ? ` + ${num(c.settings.extraPercent, 2)}% extra = ${num(c.total, 1)}` : '';
   return `Fusion credits over ${report.settings.fusion.periodMonths} months: ${num(c.base, 1)}${extra} → ${num(c.bundles)} bundle(s) of ${num(c.settings.bundleCredits)}`;
 }
@@ -22,10 +22,10 @@ export function consoleSummary(report, { top = 15 } = {}) {
   const noun = local ? 'projects' : 'repositories';
   out.push('');
   out.push(`${local ? 'Projects' : 'Repositories'}: ${num(k.discovered)} found, ${num(k.measured)} measured, ${num(k.skipped)} skipped, ${num(k.failed)} failed`);
-  out.push(`Lines of code: ${num(t.lines)} in ${num(t.repos)} ${noun} (${num(t.units)} × 10K units)`);
+  out.push(`Lines of code: ${num(t.lines)} in ${num(t.repos)} ${noun} (${num(t.units)} blocks of 10,000 lines, each ${local ? 'project' : 'repository'} rounded up)`);
   if (!local) out.push(`Commits in the window: ${num(t.commits)}`);
   if (report.developers && !local) out.push(`Contributing developers, last 90 days: ${num(report.developers.total)} unique (plus ${num(report.developers.bots || 0)} bots, listed separately)`);
-  out.push(`Suggested Fusion scans over ${report.settings.fusion.periodMonths} months: ${num(t.scans)} (${num(t.unitScans)} 10K-unit scans)`);
+  out.push(`Suggested Fusion scans over ${report.settings.fusion.periodMonths} months: ${num(t.scans)} (priced as ${num(t.unitScans)} block-scans: each scan × its repository's blocks of 10,000 lines)`);
   out.push(creditsLine(report));
   out.push('');
   const freq = report.byFrequency.filter((f) => f.repos);
@@ -62,10 +62,10 @@ export function toMarkdown(report) {
   L.push('## Summary', '');
   L.push('| | |', '|---|---|');
   L.push(`| Repositories found / measured | ${num(k.discovered)} / ${num(k.measured)} (${num(k.skipped)} skipped, ${num(k.failed)} failed) |`);
-  L.push(`| Lines of code | ${num(t.lines)} (${num(t.units)} × 10K units) |`);
+  L.push(`| Lines of code | ${num(t.lines)} (${num(t.units)} blocks of 10,000 lines, each repository rounded up) |`);
   L.push(`| Commits in window | ${num(t.commits)} |`);
   if (report.developers) L.push(`| Contributing developers (90 days) | ${num(report.developers.total)} |`, `| Bots (90 days) | ${num(report.developers.bots || 0)} |`);
-  L.push(`| Suggested Fusion scans | ${num(t.scans)} (${num(t.unitScans)} 10K-unit scans) |`);
+  L.push(`| Suggested Fusion scans | ${num(t.scans)} (priced as ${num(t.unitScans)} block-scans: each scan × its repository's blocks of 10,000 lines) |`);
   L.push(`| ${report.credits.known ? 'Fusion credits' : 'Fusion credits (not priced)'} | ${report.credits.known ? `${num(report.credits.total, 1)} → ${num(report.credits.bundles)} bundle(s)` : 'set credits per 10K LOC'} |`, '');
   L.push('## By change frequency', '');
   L.push('| Change frequency | Repos | LOC | Fusion scans each | Total scans | Credits |', '|---|--:|--:|--:|--:|--:|');
