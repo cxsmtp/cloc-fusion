@@ -12,6 +12,12 @@ All notable changes to cloc-fusion. The format follows [Keep a Changelog](https:
 - **Retries no longer hold up other repositories.** A request waiting to try again gives up its connection while it waits. Repositories that failed for a passing reason are retried two at a time per connection, not one at a time.
 - The progress display redraws at most ten times a second during large scans.
 
+### Fixed
+- **Empty GitHub repositories are counted as empty, not as failures.** In 1.7.0 the standalone page reported a GitHub repository with no commits as failed ("HTTP 409: Git Repository is empty") and offered fixes. It is now counted as empty, like other repositories with no code.
+
+### Added
+- **The diagnostic log shows where the time goes.** For each repository it gives the seconds spent waiting behind other repositories on the same connection, reading the history, and reading the lines. Before, it gave one total that included the wait. Each connection also gets a typical and a slowest time for each part.
+
 ## [1.7.0] - 2026-12-11
 
 ### Changed

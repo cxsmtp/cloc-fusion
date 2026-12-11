@@ -252,7 +252,9 @@ const ghQuery = (n) =>
 export async function readGitHubTree(api, repo, { select, tally, maxFileBytes, signal, session = {}, restMax = 400 }) {
   const [owner, name] = repo.fullName.split('/');
   const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
-  const tree = await api.get(`${base}/git/trees/${encodeURIComponent(repo.defaultBranch)}?recursive=1`);
+  // A repository with no commits answers 409 ("Git Repository is empty"): no files.
+  const tree = await api.get(`${base}/git/trees/${encodeURIComponent(repo.defaultBranch)}?recursive=1`, { emptyOn: [409] });
+  if (!tree) return 0;
   if (tree?.truncated) throw Object.assign(new Error('more than 100,000 files: too many to list in one go'), { budget: true });
   const blobs = (tree?.tree || []).filter((e) => e.type === 'blob');
   const wanted = [];
@@ -448,20 +450,25 @@ export function projectsFromFolder(files, { each = false } = {}) {
  * Measure one repository from the page. `session` is { provider, api }; options as the API engine's.
  * Returns the same shape as the CLI engines, plus `locEstimated` when lines are an estimate.
  */
-export async function measureRepo(repo, { session, conn, windowDays = 365, includeMerges = false, exclude = [], include = [], maxFileBytes = 2 * 1024 * 1024, countMinified = false, maxArchiveBytes = 1024 ** 3, countCategories, locBasis, now = Date.now(), signal, onPhase = () => {}, method = 'archive', assumeFrequency = null, historyOnly = false }) {
+export async function measureRepo(repo, { session, conn, windowDays = 365, includeMerges = false, exclude = [], include = [], maxFileBytes = 2 * 1024 * 1024, countMinified = false, maxArchiveBytes = 1024 ** 3, countCategories, locBasis, now = Date.now(), signal, onPhase = () => {}, method = 'archive', assumeFrequency = null, historyOnly = false, timing = {} }) {
   const { provider, api } = session;
   if (!provider.archive || !api) throw new Error(`${provider.label} is not supported in the standalone page`);
   if (!repo.defaultBranch) return { empty: true, commits: 0, authors: 0, devs90: 0, bots90: 0, contributors90: [], windowDays, weekly: [], loc: 0, files: 0, code: 0, comment: 0, blank: 0, languages: {}, mainLanguage: null, engine: 'browser' };
   const since = new Date(now - windowDays * DAY).toISOString();
 
   // Each step names itself on failure, so the page can say what failed and offer the right fix.
+  // `timing` collects the milliseconds spent on the history and on the lines, for the log.
   const step = async (name, fn) => {
     onPhase(name);
+    const t = Date.now();
+    const part = name === 'history' ? 'history' : 'lines';
     try {
       return await fn();
     } catch (err) {
       err.step ??= name;
       throw err;
+    } finally {
+      timing[part] = (timing[part] || 0) + Date.now() - t;
     }
   };
   // With `assumeFrequency` the history is not read (it could not be): the cadence is assumed.
@@ -543,7 +550,7 @@ export async function measureRepo(repo, { session, conn, windowDays = 365, inclu
   if (provider.id === 'github') {
     try {
       treeFiles = await step('files', () => readGitHubTree(api, repo, { select, tally, maxFileBytes, signal, session }));
-      return finish(tally.summary({ countCategories, locBasis }), false, 'files');
+      return { ...finish(tally.summary({ countCategories, locBasis }), false, 'files'), ...(treeFiles ? {} : { empty: true }) };
     } catch (err) {
       if (!err.budget) throw err;
       const est = await step('estimate', () => estimateFromLanguages(api, repo, { countCategories }));

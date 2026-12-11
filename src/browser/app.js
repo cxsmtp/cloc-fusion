@@ -656,6 +656,7 @@ function gateFor(connName) {
 async function measureOne(repo, { method = 'archive', assumeFrequency = null, zipFile = null, signal = job?.abort?.signal } = {}) {
   const key = keyOf(repo);
   const t0 = Date.now();
+  const timing = {}; // waited for a free slot, history, lines (ms)
   const session = sessions[repo.connection];
   const conn = cfg.connections.find((c) => c.name === repo.connection);
   const opts = measureOpts(signal);
@@ -676,10 +677,13 @@ async function measureOne(repo, { method = 'archive', assumeFrequency = null, zi
       }
     } else {
       if (!session) throw Object.assign(new Error(`${repo.connection} is not signed in`), { step: 'sign-in' });
-      m = await gateFor(repo.connection).run(() => measureRepo(repo, { ...opts, session, conn, method, assumeFrequency }));
+      m = await gateFor(repo.connection).run(() => {
+        timing.waited = Date.now() - t0;
+        return measureRepo(repo, { ...opts, session, conn, method, assumeFrequency, timing });
+      });
     }
     scan.results.set(key, { ...repo, ...m, analyzedAt: new Date().toISOString() });
-    scan.timings.set(key, Date.now() - t0);
+    scan.timings.set(key, { ...timing, total: Date.now() - t0 });
     if (f) {
       f.fixed = `${{ archive: 'downloaded', files: 'read file by file', estimate: 'estimated from language statistics', 'zip you downloaded': 'measured from the zip you downloaded' }[m.readVia] || 'measured'}${m.assumedFrequency && !scan.localFiles.has(key) ? ', change frequency assumed' : ''}, on attempt ${f.attempts.length}`;
       logLine(`✓ ${repo.fullName}: fixed (${f.fixed})`);
@@ -688,7 +692,7 @@ async function measureOne(repo, { method = 'archive', assumeFrequency = null, zi
     }
     return true;
   } catch (err) {
-    scan.timings.set(key, Date.now() - t0);
+    scan.timings.set(key, { ...timing, total: Date.now() - t0 });
     const d = diagnose(err, repo);
     scan.results.set(key, { ...repo, error: err.message });
     const rec = f || { repo, attempts: [{ at: new Date(t0).toISOString(), method }] };
@@ -885,6 +889,18 @@ function buildLog() {
   for (const c of cfg.connections) {
     const g = scan?.gates.get(c.name);
     L.push(`${c.name} · ${c.provider} · ${c.apiUrl || '(default address)'} · sign-in: ${status[c.name]?.state || 'not signed in'} · scope: ${Array.isArray(c.orgs) ? c.orgs.join(', ') : c.orgs || 'all'}${g ? ` · at once: started ${g.plan.start}, peak ${g.peak}, slowed down ${g.cuts}×, ceiling ${g.plan.max} (${g.plan.why})` : ''}`);
+    const ts = scan ? [...scan.timings.entries()].filter(([k]) => scan.results.get(k)?.connection === c.name).map(([, t]) => t) : [];
+    if (ts.length) {
+      const med = (k) => {
+        const v = ts.map((t) => t[k]).filter((x) => x != null).sort((a, b) => a - b);
+        return v.length ? `${(v[Math.floor(v.length / 2)] / 1000).toFixed(1)} s` : 'n/a';
+      };
+      const slow = (k) => {
+        const v = ts.map((t) => t[k]).filter((x) => x != null).sort((a, b) => a - b);
+        return v.length ? `${(v[v.length - 1] / 1000).toFixed(1)} s` : 'n/a';
+      };
+      L.push(`  time per repository (typical / slowest): waited ${med('waited')} / ${slow('waited')} · history ${med('history')} / ${slow('history')} · lines ${med('lines')} / ${slow('lines')}`);
+    }
   }
   if (locals.length) L.push(`folders · ${locals.length} project(s) from this computer`);
   if (r) {
@@ -913,8 +929,15 @@ function buildLog() {
   }
   if (r) {
     sec('Every repository');
-    L.push(['Repository', 'Connection', 'Status', 'Read via', 'Seconds', 'Lines of code', 'Commits', 'Developers (90 d)', 'Change frequency'].join('\t'));
-    for (const x of r.repos) L.push([x.fullName, x.connection, x.error ? `failed: ${x.error}` : x.skip ? `skipped: ${x.skip}` : x.empty ? 'empty' : 'measured', x.readVia || x.engine || '', scan?.timings.has(keyOf(x)) ? (scan.timings.get(keyOf(x)) / 1000).toFixed(1) : '', x.lines ?? x.loc ?? '', x.commits ?? '', x.devs90 ?? '', x.frequencyLabel || ''].join('\t'));
+    // Seconds: waiting for a free slot on the connection, then the history and the lines (read at
+    // the same time, so the repository's own time is the longer of the two, not their sum).
+    L.push('Seconds: "Waited" is time queued behind other repositories on the same connection; "History" and "Lines" run at the same time.');
+    L.push(['Repository', 'Connection', 'Status', 'Read via', 'Waited (s)', 'History (s)', 'Lines (s)', 'Lines of code', 'Commits', 'Developers (90 d)', 'Change frequency'].join('\t'));
+    const sec1 = (ms) => (ms == null ? '' : (ms / 1000).toFixed(1));
+    for (const x of r.repos) {
+      const t = scan?.timings.get(keyOf(x)) || {};
+      L.push([x.fullName, x.connection, x.error ? `failed: ${x.error}` : x.skip ? `skipped: ${x.skip}` : x.empty ? 'empty' : 'measured', x.readVia || x.engine || '', sec1(t.waited), sec1(t.history), sec1(t.lines), x.lines ?? x.loc ?? '', x.commits ?? '', x.devs90 ?? '', x.frequencyLabel || ''].join('\t'));
+    }
     if (r.notes?.length) {
       sec('Why numbers may differ');
       for (const n of r.notes) {
