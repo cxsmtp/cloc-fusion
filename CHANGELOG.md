@@ -15,6 +15,8 @@ For customers who don't use Git.
 
 - **Why numbers may differ.** Every report explains, from its own numbers, where two figures can look inconsistent: lines of code that are estimated rather than counted (and for which repositories), the commit total over the commit window against the 90-day commits in the contributors file, one name with several email addresses (counted once per address), AI assistants or automation counted as developers (with the `bots` setting to leave them out), bots, per-repository developer counts that add up to more than the total, repositories whose authors could not be read, failed, skipped and empty repositories, and listing problems. The notes are folded at the bottom of the live estimate (web app and standalone page) and of the HTML report, listed in the Markdown report and the command-line summary, and included as `notes` in the JSON report.
 
+- **Claude is a bot by default.** Commits by Claude (`noreply@anthropic.com`) are listed in the contributors file, marked *Bot*, and no longer counted as developers.
+
 ### Changed
 - **A connection folds once it is signed in**, in the web app and the standalone page, so the screen stays short. If nothing was picked to scan yet, it covers everything the sign-in can see; *Edit* opens it to narrow that down.
 - **Minimize buttons**: an open connection shows *Minimize* at the right of its header (where *Close* was) and again at the bottom of the card.
