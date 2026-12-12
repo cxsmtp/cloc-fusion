@@ -26,13 +26,13 @@ export function diagnose(err, repo = {}) {
     return out(
       'no-readable-answer',
       `${platform} gave the browser no answer it could read`,
-      `The request left the browser but no usable answer came back. ${platform === 'Azure DevOps' ? 'Azure DevOps sends some of its error answers (too many requests at once, a repository this token cannot read, a branch that no longer exists) without the headers a browser needs, so the page only sees "Failed to fetch".' : 'The platform may have refused it without the headers a browser needs.'} It can also be a network, VPN, proxy or browser extension blocking the request. Most often it is throttling during a large scan: retrying one at a time usually fixes it.`,
+      `The request left the browser but no usable answer came back. ${platform === 'Azure DevOps' ? 'Azure DevOps sends some of its error answers (too many requests at once, a repository this token cannot read, a branch that no longer exists) without the headers a browser needs, so the page only sees "Failed to fetch".' : 'The platform may have refused it without the headers a browser needs.'} It can also be a network, VPN, proxy or browser extension blocking the request. Most often it is throttling during a large scan: retrying a few at a time, after a pause, usually fixes it.`,
       true,
     );
   if (/network ?error|terminated|connection (reset|closed)|ERR_/i.test(msg))
     return out('connection-dropped', 'The connection dropped during the download', `The download started but the connection was cut before it finished. Large repositories, throttling, or a slow or filtered network (VPN, proxy, antivirus) cause this.${canFiles ? ' Reading the files one by one avoids the single large download.' : ''}`, true);
   if (/timed out/i.test(msg)) return out('timeout', 'The request took too long', `${platform} did not answer in time, often because the repository is large or the platform is busy.`, true);
-  if (status === 429) return out('throttled', `${platform} asked the page to slow down`, 'Too many requests in a short time. Retrying one at a time, after a pause, usually works.', true);
+  if (status === 429) return out('throttled', `${platform} asked the page to slow down`, 'Too many requests in a short time. Retrying a few at a time, after a pause, usually works.', true);
   if (status >= 500) return out('server-error', `${platform} had a server error`, 'A temporary problem on the platform. Retrying later usually works.', true);
   if (status === 401 || status === 403)
     return out('no-access', 'The token cannot read this repository', `The token signed in, but ${platform} refused it for this repository. ${repo.provider === 'azure' ? 'Give the token the Code (Read) scope for this organization, or check that the account can open the repository.' : 'Give the token read access to this repository.'}`, false, ['zip', ...(step === 'history' ? ['assume'] : []), 'exclude', 'retry']);

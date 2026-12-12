@@ -243,3 +243,27 @@ test('the page and the report carry the Checkmarx logo and use the system font',
     assert.ok(!html.includes('cloc·<b>fusion</b>'));
   }
 });
+
+test('browser engine: a GitHub repository with no commits (409 "Git Repository is empty") is empty, not failed', async () => {
+  const provider = providerOf('github');
+  const api = {
+    url: (p) => `https://api.github.com${p}`,
+    get: async (path, opts = {}) => {
+      if (/git\/trees|\/commits/.test(path)) {
+        if (opts.emptyOn?.includes(409)) return null;
+        throw new Error(`GitHub: GET ${path} → HTTP 409: Git Repository is empty.`);
+      }
+      return null;
+    },
+    paginate: async (path, opts = {}) => {
+      if (opts.emptyOn?.includes(409)) return [];
+      throw new Error('HTTP 409');
+    },
+  };
+  const timing = {};
+  const m = await measureRepo({ fullName: 'acme/new', defaultBranch: 'main' }, { session: { provider, api }, conn: { provider: 'github' }, timing });
+  assert.equal(m.empty, true);
+  assert.equal(m.loc, 0);
+  assert.equal(m.commits, 0);
+  assert.ok(timing.history >= 0 && timing.lines >= 0, 'time spent on each part is recorded');
+});

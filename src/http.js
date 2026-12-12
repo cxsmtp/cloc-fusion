@@ -81,6 +81,13 @@ export class ApiClient {
     await new Promise((r) => this.queue.push(r));
   }
 
+  /** Waits before a retry without holding a connection: other requests go ahead meanwhile. */
+  async pause(ms) {
+    this.release();
+    await sleep(ms);
+    await this.slot();
+  }
+
   release() {
     const next = this.queue.shift();
     if (next) next();
@@ -129,7 +136,7 @@ export class ApiClient {
         } catch (err) {
           if (err instanceof HttpError) throw err;
           if (attempt < retries) {
-            await sleep(Math.min(1000 * 2 ** attempt, 30000));
+            await this.pause(Math.min(1000 * 2 ** attempt, 30000));
             continue;
           }
           throw new HttpError(`${this.name}: could not reach ${new URL(url).host} (${err.cause?.code || err.name === 'TimeoutError' ? 'timed out' : err.message})`, { url });
@@ -140,7 +147,7 @@ export class ApiClient {
         if (delay !== null && res.status === 429) this.pauseUntil = Math.max(this.pauseUntil, Date.now() + delay);
         if (delay !== null) {
           await res.body?.cancel().catch(() => {});
-          await sleep(delay);
+          await this.pause(delay);
           continue;
         }
         if (res.headers.get('x-ratelimit-remaining') === '0' && res.headers.get('x-ratelimit-reset')) {
@@ -203,6 +210,23 @@ export class ApiClient {
       for (const item of page) out.push(item);
       url = page.length ? next(data, res, url) : null;
       if (url && !/^https?:/i.test(url)) url = this.url(url);
+      // A numbered list that names its last page (GitHub, GitLab) is read several pages at a time.
+      const rest = url && next === linkNext && seen.size === 1 ? numberedPages(url, res, Math.ceil(max / Math.max(1, page.length))) : null;
+      if (rest) {
+        const pages = new Array(rest.length);
+        let i = 0;
+        const worker = async () => {
+          while (i < rest.length) {
+            const k = i++;
+            const { data: d } = await this.request(rest[k], { emptyOn });
+            const got = d && items(d);
+            pages[k] = Array.isArray(got) ? got : [];
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(PAGES_AT_ONCE, rest.length) }, worker));
+        for (const pg of pages) for (const item of pg) out.push(item);
+        break;
+      }
     }
     return out.slice(0, max);
   }
@@ -234,6 +258,41 @@ function originOf(url) {
   } catch {
     return '';
   }
+}
+
+const PAGES_AT_ONCE = 4;
+
+/**
+ * The URLs of pages 2..last when the Link header names a last page and the next one is page=2 of
+ * the same list; null otherwise (cursor lists, or a list too long to plan: read one by one).
+ */
+export function numberedPages(nextUrl, res, maxPages = Infinity) {
+  const link = res.headers.get('link') || '';
+  const m = link.match(/<([^>]+)>\s*;\s*rel="?last"?/);
+  if (!m) return null;
+  let next;
+  let last;
+  try {
+    next = new URL(nextUrl);
+    last = new URL(m[1], nextUrl);
+  } catch {
+    return null;
+  }
+  const n = Number(last.searchParams.get('page'));
+  if (next.searchParams.get('page') !== '2' || !Number.isInteger(n) || n < 2 || n > 1000) return null;
+  const strip = (u) => {
+    const c = new URL(u);
+    c.searchParams.delete('page');
+    return c.toString();
+  };
+  if (strip(next) !== strip(last)) return null;
+  const out = [];
+  for (let k = 2; k <= Math.min(n, maxPages + 1); k++) {
+    const u = new URL(next);
+    u.searchParams.set('page', String(k));
+    out.push(u.toString());
+  }
+  return out;
 }
 
 /** RFC 5988 Link header rel="next" (GitHub, GitLab). */

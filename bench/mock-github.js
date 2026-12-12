@@ -103,7 +103,9 @@ export async function startMockGitHub({ orgs = 2, reposPerOrg = 3, personalRepos
     if (pageNo * per < items.length) {
       const next = new URL(url);
       next.searchParams.set('page', String(pageNo + 1));
-      headers.link = `<${next}>; rel="next"`;
+      const last = new URL(url);
+      last.searchParams.set('page', String(Math.ceil(items.length / per)));
+      headers.link = `<${next}>; rel="next", <${last}>; rel="last"`;
     }
     res.writeHead(200, headers);
     res.end(JSON.stringify(slice));

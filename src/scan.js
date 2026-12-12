@@ -191,12 +191,14 @@ async function runScan(cfg, { only, limit, resume, workDir, keep, outDir, log, p
     }
   });
   // Self-correcting: what failed for a passing reason (no answer, a dropped connection, throttling)
-  // is tried again, one at a time, after a pause.
+  // is tried again after a pause, gently: two at a time per connection.
   if (failedOnce.length && !signal?.aborted) {
-    log(`Retrying ${failedOnce.length} repositor${failedOnce.length === 1 ? 'y' : 'ies'} one at a time in 10 s…`);
+    log(`Retrying ${failedOnce.length} repositor${failedOnce.length === 1 ? 'y' : 'ies'} in 10 s, two at a time per connection…`);
     await new Promise((r) => setTimeout(r, Number(process.env.CLOC_FUSION_RETRY_WAIT_MS ?? 10000)));
-    for (const g of gates.values()) Object.assign(g, { limit: 1, max: 1 });
-    for (const repo of failedOnce) if (!signal?.aborted) await measureOne(repo, true);
+    for (const g of gates.values()) Object.assign(g, { limit: Math.min(2, g.max), max: Math.min(2, g.max) });
+    await pool(failedOnce, cfg.concurrency || 4, async (repo) => {
+      if (!signal?.aborted) await measureOne(repo, true);
+    });
   }
   const report = buildReport(cfg, repos.map((r) => results.get(keyOf(r)) || r), problems, { started, partial: Boolean(signal?.aborted) });
   return report;
