@@ -26,8 +26,8 @@ jobs:
       tag: ${{ steps.v.outputs.tag }}
       release: ${{ steps.v.outputs.release }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - id: v
@@ -61,8 +61,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
@@ -73,7 +73,7 @@ jobs:
           BIN=$(ls dist/cloc-fusion-*-* | head -1)
           test "$("$BIN" --version)" = "${{ needs.version.outputs.version }}"
           "$BIN" changelog | head -3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cloc-fusion-${{ runner.os }}-${{ runner.arch }}
           path: dist/cloc-fusion-*-*
@@ -84,14 +84,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write # signs the build provenance (Sigstore)
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Tag, version and changelog agree; notes from CHANGELOG.md
         run: node scripts/release-check.mjs "${{ needs.version.outputs.tag }}" > RELEASE_NOTES.md
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           merge-multiple: true
@@ -103,7 +105,14 @@ jobs:
         run: npm sbom --sbom-format cyclonedx > dist/cloc-fusion-sbom.cdx.json
       - name: Checksums
         run: cd dist && sha256sum cloc-fusion-* cloc-fusion.html > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - uses: softprops/action-gh-release@v2
+      - name: Signed build provenance for every file (SLSA, verifiable with `gh attestation verify`)
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS.txt
+      - name: The provenance as a release file
+        run: cp "${{ steps.provenance.outputs.bundle-path }}" dist/cloc-fusion.intoto.jsonl
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}

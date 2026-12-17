@@ -121,7 +121,8 @@ export async function startMockBitbucketServer({ token = randomBytes(16).toStrin
     // git smart HTTP for the git engine.
     if ((m = p.match(/^\/scm\/([^/]+)\/([^/]+)\.git(\/.*)$/))) {
       const key = Object.keys(ESTATE).find((k) => k.toLowerCase() === m[1]);
-      if (!key || !existsSync(bareOf(key, m[2]))) return send(res, 404, { errors: [{ message: 'Repository not found' }] });
+      // Only repositories of the fixture estate: the name never reaches the file system unchecked.
+      if (!key || !Object.hasOwn(ESTATE[key].repos, m[2]) || !existsSync(bareOf(key, m[2]))) return send(res, 404, { errors: [{ message: 'Repository not found' }] });
       if (m[3] === '/git-upload-pack') stats.clones++;
       const cgi = spawn('git', ['http-backend'], {
         env: { ...process.env, GIT_PROJECT_ROOT: join(root, key), GIT_HTTP_EXPORT_ALL: '1', PATH_INFO: `/${m[2]}.git${m[3]}`, QUERY_STRING: url.search.slice(1), REQUEST_METHOD: req.method, CONTENT_TYPE: req.headers['content-type'] || '', GIT_PROTOCOL: req.headers['git-protocol'] || '', HTTP_CONTENT_ENCODING: req.headers['content-encoding'] || '', REMOTE_USER: user, GIT_CONFIG_NOSYSTEM: '1' },
@@ -162,7 +163,7 @@ export async function startMockBitbucketServer({ token = randomBytes(16).toStrin
     if ((m = rest.match(/^\/projects\/([^/]+)\/repos\/([^/]+)\/(default-branch|archive|commits)$/))) {
       const key = decodeURIComponent(m[1]);
       const slug = decodeURIComponent(m[2]);
-      if (!ESTATE[key]?.repos[slug]) return send(res, 404, { errors: [{ message: 'Repository not found' }] });
+      if (!Object.hasOwn(ESTATE, key) || !Object.hasOwn(ESTATE[key].repos, slug)) return send(res, 404, { errors: [{ message: 'Repository not found' }] });
       if (m[3] === 'default-branch') return hasCommits(key, slug) ? send(res, 200, { id: 'refs/heads/master', displayId: 'master', type: 'BRANCH', isDefault: true }) : send(res, 204);
       const at = url.searchParams.get('at') || url.searchParams.get('until') || 'refs/heads/master';
       if (!hasCommits(key, slug) || at !== 'refs/heads/master') return send(res, 404, { errors: [{ message: `Commit '${at}' does not exist in repository '${slug}'.` }] });
