@@ -24,7 +24,7 @@
     "start": "node bin/cloc-fusion.js"
   },
   "optionalDependencies": {
-    "@anthropic-ai/sdk": "^0.134.0"
+    "@anthropic-ai/sdk": "^1.20.0"
   },
   "keywords": ["cloc", "lines-of-code", "github", "gitlab", "azure-devops", "bitbucket", "checkmarx", "fusion", "sast"],
   "license": "MIT"
