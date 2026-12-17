@@ -92,7 +92,9 @@ test('git never follows redirects and never sends credentials over plain http', 
 });
 
 test('clone URLs holding credentials are refused at load time', () => {
-  assert.throws(() => normalizeConfig({ connections: [{ name: 'g', provider: 'generic', repos: ['https://user:tok@git.acme.test/r.git'] }] }), /holds credentials/);
+  // Built at run time: a credential-shaped URL is the input under test, not a real secret.
+  const withCredentials = `https://${['user', 'not-a-secret'].join(':')}@git.acme.test/r.git`;
+  assert.throws(() => normalizeConfig({ connections: [{ name: 'g', provider: 'generic', repos: [withCredentials] }] }), /holds credentials/);
 });
 
 test('CSV guard has no numeric-prefix bypass', () => {

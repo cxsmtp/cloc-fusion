@@ -208,6 +208,13 @@ function clientApp(boot) {
     s.append(p);
     return s;
   }
+  // Links and sources accept only web, blob and in-page addresses: never javascript: or data: URLs.
+  const URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href']);
+  function safeUrl(v) {
+    const s = String(v).trim();
+    if (/^(https?:|blob:|mailto:)/i.test(s) || /^[#/?]/.test(s) || !/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
+    return null;
+  }
   // A tiny element builder: properties, events, and children as nodes or text (never HTML).
   function h(tag, props, ...kids) {
     const el = D.createElement(tag);
@@ -216,7 +223,10 @@ function clientApp(boot) {
       if (k === 'class') el.className = v;
       else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
       else if (['value', 'checked', 'disabled', 'hidden', 'selected', 'open'].includes(k)) el[k] = v;
-      else el.setAttribute(k, v === true ? '' : v);
+      else if (URL_ATTRS.has(k)) {
+        const safe = safeUrl(v);
+        if (safe) el.setAttribute(k, safe);
+      } else el.setAttribute(k, v === true ? '' : v);
     }
     for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid instanceof Node ? kid : D.createTextNode(String(kid)));
     return el;
@@ -913,7 +923,7 @@ function clientApp(boot) {
       h(
         'div',
         { class: 'row', style: 'margin-top:16px' },
-        h('a', { class: 'btn primary', href: `/report?k=${boot.key}`, target: '_blank', rel: 'noopener' }, icon('report'), 'Open the full report'),
+        h('a', { class: 'btn primary', href: `/report?k=${boot.key}`, target: '_blank', rel: 'noopener noreferrer' }, icon('report'), 'Open the full report'),
         h('a', { class: 'btn sm', href: `/report.csv?k=${boot.key}` }, icon('download'), 'CSV'),
         h('a', { class: 'btn sm', href: `/contributors.csv?k=${boot.key}` }, 'Contributors'),
         h('a', { class: 'btn sm', href: `/report.json?k=${boot.key}` }, 'JSON'),

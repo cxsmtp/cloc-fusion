@@ -64,6 +64,13 @@ function icon(name) {
   s.append(p);
   return s;
 }
+// Links and sources accept only web, blob and in-page addresses: never javascript: or data: URLs.
+const URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href']);
+function safeUrl(v) {
+  const s = String(v).trim();
+  if (/^(https?:|blob:|mailto:)/i.test(s) || /^[#/?]/.test(s) || !/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
+  return null;
+}
 // A tiny element builder: properties, events, and children as nodes or text (never HTML).
 function h(tag, props, ...kids) {
   const el = D.createElement(tag);
@@ -72,7 +79,10 @@ function h(tag, props, ...kids) {
     if (k === 'class') el.className = v;
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (['value', 'checked', 'disabled', 'hidden', 'selected', 'open'].includes(k)) el[k] = v;
-    else el.setAttribute(k, v === true ? '' : v);
+    else if (URL_ATTRS.has(k)) {
+      const safe = safeUrl(v);
+      if (safe) el.setAttribute(k, safe);
+    } else el.setAttribute(k, v === true ? '' : v);
   }
   for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid instanceof Node ? kid : D.createTextNode(String(kid)));
   return el;
@@ -144,8 +154,9 @@ let job = null; // { running, done, total, log, abort, current }
 let report = null; // the last report
 // The last scan's repositories and results, kept so failed ones can be measured again and the report rebuilt.
 let scan = null; // { repos, results: Map, problems, started, localFiles: Map, gates: Map, failures: Map, timings: Map }
+// Saved settings never hold a token or password: those stay in memory for this tab only.
 function save() {
-  store.set(STORE, JSON.stringify(cfg));
+  store.set(STORE, JSON.stringify({ ...cfg, connections: (cfg.connections || []).map((c) => ({ ...c, auth: { method: c.auth?.method || 'pat', ...(c.auth?.username ? { username: String(c.auth.username) } : {}) } })) }));
 }
 function set(path, value) {
   let o = cfg;
@@ -1040,7 +1051,7 @@ function fixPanel() {
           null,
           h('div', { class: 'fix-head' }, h('span', null, f.repo.fullName), f.busy ? h('span', { class: 'spin' }) : null),
           h('div', { class: 'fix-why' }, h('b', null, d.title), d.stepText ? ` while ${d.stepText}` : '', d.status ? ` (HTTP ${d.status})` : ''),
-          h('details', null, h('summary', null, 'Why, and what the options do'), h('p', null, d.explain), h('p', { class: 'mono' }, d.message), d.fixes.includes('zip') ? h('p', null, 'Measure a zip I download: ', h('a', { href: zipLink(f.repo), target: '_blank', rel: 'noopener' }, 'download the code'), ' (opens in your signed-in browser), then pick the file. History is still read from the platform if it answers.') : null, h('p', null, `Tried ${f.attempts.length}×: ${f.attempts.map((a) => a.method).join(', ')}.`)),
+          h('details', null, h('summary', null, 'Why, and what the options do'), h('p', null, d.explain), h('p', { class: 'mono' }, d.message), d.fixes.includes('zip') ? h('p', null, 'Measure a zip I download: ', h('a', { href: zipLink(f.repo), target: '_blank', rel: 'noopener noreferrer' }, 'download the code'), ' (opens in your signed-in browser), then pick the file. History is still read from the platform if it answers.') : null, h('p', null, `Tried ${f.attempts.length}×: ${f.attempts.map((a) => a.method).join(', ')}.`)),
           h('div', { class: 'row fix-actions' }, d.fixes.map((x, i) => btn([k], x, i === 0))),
         );
       }),

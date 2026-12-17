@@ -4,6 +4,16 @@ All notable changes to cloc-fusion. The format follows [Keep a Changelog](https:
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-17
+
+### Security
+Findings from a Checkmarx One scan of this repository, fixed:
+- **Links accept only safe addresses.** The page and the web app build their interface from text nodes. Their element builders now also refuse `javascript:` and `data:` addresses in links and sources. Only web, blob, mailto and in-page addresses are allowed.
+- **Saved settings never hold a token.** Tokens were already kept only in the tab's memory. Saving settings now also strips every sign-in field except the method, so nothing secret can reach browser storage.
+- **Workflow actions are pinned to commits**, not movable tags. Dependabot now proposes weekly updates for them and for npm packages.
+- **Releases carry signed build provenance.** `cloc-fusion.intoto.jsonl` (SLSA, Sigstore) covers every file in SHA256SUMS.txt. Check it with `gh attestation verify <file> --repo cxsmtp/cloc-fusion`.
+- Links that open a new tab also send no referrer. The test mock of Bitbucket Data Center only serves repositories it knows. A test fixture no longer looks like a real credential in a URL.
+
 ## [1.7.1] - 2026-12-11
 
 ### Changed
